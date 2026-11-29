@@ -10,9 +10,21 @@ import { historyNotes, RESIDENT } from "./history-lint.mjs";
 import { pointersIn } from "./pointers.mjs";
 import { Repo } from "./repo.mjs";
 import { prose } from "./scan.mjs";
+import { removeScratchDirs } from "./sibling-tree.mjs";
 
-export function check(root, { only = [], siblingsBeside } = {}) {
-  const repo = new Repo(root, siblingsBeside);
+// `siblingTrees`, by sibling name, the tree to read each named sibling at, in place of its
+// checkout (sibling-tree.mjs). A tree that cannot be read throws a SiblingTreeError before the run.
+export function check(root, { only = [], siblingsBeside, siblingTrees = new Map() } = {}) {
+  const repo = new Repo(root, siblingsBeside, siblingTrees);
+  try {
+    repo.readSiblingTrees();
+    return checkRepo(repo, only);
+  } finally {
+    removeScratchDirs(repo.scratchDirs);
+  }
+}
+
+function checkRepo(repo, only) {
   const exempt = exemptMatcher(repo.config.exempt);
   const selected = (file) =>
     only.length === 0 || only.some((path) => file === path || file.startsWith(path.endsWith("/") ? path : `${path}/`));
