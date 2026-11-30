@@ -1,0 +1,63 @@
+// The Renovate preset that keeps a .NET repo's pins current, with no noise and no deploy of its own.
+// A repo extends it as "github>filiptrivan/ci-workflows//renovate/dotnet.json5", and adds only its
+// managers. Renovate runs in that repo as a GitHub Action, whose one cron line is the schedule.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // A failing update's pull request shows with the other pull requests. A dashboard issue adds noise.
+  dependencyDashboard: { enabled: false },
+  // deps is a standing branch. The owner's push takes it into the base branch, so no bot deploys.
+  baseBranchPatterns: ["deps"],
+  // A passing branch merges into deps and opens no pull request. A failing branch opens a pull request.
+  automerge: true,
+  automergeType: "branch",
+  // A wait of 14 days lets a registry pull a bad or malicious release before we take it (Renovate's
+  // noise reduction advice, docs.renovatebot.com, read 2026-11-28). "strict" makes no branch before then.
+  minimumReleaseAge: "14 days",
+  internalChecksFilter: "strict",
+  // A fix for a GitHub advisory skips the wait and the package rules below. It comes in the next run,
+  // at the lowest version that fixes it. Renovate needs Dependabot alerts read for it.
+  vulnerabilityAlerts: { enabled: true },
+  packageRules: [
+    {
+      description: "Only the .NET line moves. A package outside it moves only for a vulnerability fix.",
+      matchPackageNames: ["*"],
+      enabled: false,
+    },
+    {
+      description: "The .NET patch and minor line, in one branch.",
+      // System.* holds System.IdentityModel.Tokens.Jwt. It must move with Microsoft.IdentityModel.*, or the
+      // restore fails with NU1109 (a dry run, 2026-11-30). dotnet-ef is EF Core's tool.
+      // Microsoft.CodeAnalysis.* is not in the line: it sets the compiler that a source generator needs.
+      matchPackageNames: [
+        "dotnet-sdk",
+        "dotnet-ef",
+        "mcr.microsoft.com/dotnet/sdk",
+        "mcr.microsoft.com/dotnet/aspnet",
+        "Microsoft.*",
+        "System.*",
+        "Npgsql*",
+        "!Microsoft.CodeAnalysis.*",
+      ],
+      // No matchUpdateTypes here. Renovate decides `enabled` before it knows the update type, so a rule
+      // with matchUpdateTypes turned no package on (a dry run, 2026-11-30).
+      enabled: true,
+      groupName: ".NET patch and minor line",
+      // One line for each update: "update <name> to <version>", or the short digest for a digest update.
+      // The owner's push reads these lines to name what deps brought.
+      commitBody: "{{#each upgrades}}update {{{depName}}} to {{#if (equals updateType 'digest')}}{{{newDigestShort}}}{{else}}{{{newVersion}}}{{/if}}\n{{/each}}",
+    },
+    {
+      // mcr.microsoft.com gives no date for a tag (a dry run, 2026-11-30). With the default behaviour,
+      // the 14-day wait then holds the images for ever. An image tag is a runtime release, the same
+      // release that the group's NuGet pins wait 14 days for.
+      description: "The .NET images move on the first run after their release.",
+      matchPackageNames: ["mcr.microsoft.com/dotnet/**"],
+      minimumReleaseAgeBehaviour: "timestamp-optional",
+    },
+    {
+      description: "A major version is a design decision, never a bot's update.",
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+  ],
+}
