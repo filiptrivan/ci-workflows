@@ -1,0 +1,87 @@
+{
+  "productionBranch": null,
+  "firstPartyOwners": [
+    "actions",
+    "github",
+    "filiptrivan"
+  ],
+  "actions": {
+    "anthropics/claude-code-action": "listed at the start, 2026-12-08"
+  },
+  "workflows": {
+    "claude-bot.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "claude"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger workflow_call": "listed at the start, 2026-12-08",
+        "permission the repo's default token": "listed at the start, 2026-12-08"
+      }
+    },
+    "claude-gate.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "claude-review"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger workflow_call": "listed at the start, 2026-12-08",
+        "permission the repo's default token": "listed at the start, 2026-12-08"
+      }
+    },
+    "no-new-plans.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "no-new-plans"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger workflow_call": "listed at the start, 2026-12-08",
+        "permission contents: read": "listed at the start, 2026-12-08"
+      }
+    },
+    "pointer-check.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "pointers"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger workflow_call": "listed at the start, 2026-12-08",
+        "permission contents: read": "listed at the start, 2026-12-08"
+      }
+    },
+    "size-cap.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "size-cap"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger workflow_call": "listed at the start, 2026-12-08",
+        "permission contents: read": "listed at the start, 2026-12-08"
+      }
+    },
+    "test.yml": {
+      "deploy": false,
+      "requiredJobs": [
+        "pointer-check",
+        "size-cap-tests",
+        "size-cap",
+        "no-new-plans-tests",
+        "own-changes-tests",
+        "check-moments-tests",
+        "workflow-policy"
+      ],
+      "shortestCronMinutes": null,
+      "items": {
+        "trigger push: main": "listed at the start, 2026-12-08",
+        "trigger pull_request": "listed at the start, 2026-12-08",
+        "permission contents: read": "listed at the start, 2026-12-08"
+      }
+    }
+  },
+  "approved": {}
+}
