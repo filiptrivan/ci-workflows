@@ -14,6 +14,10 @@
   // noise reduction advice, docs.renovatebot.com, read 2026-11-28). "strict" makes no branch before then.
   minimumReleaseAge: "14 days",
   internalChecksFilter: "strict",
+  // Renovate writes no renovate/stability-days status: "strict" already makes no branch before the 14 days.
+  // The token has Commit statuses read only, so a write fails with 403 and Renovate stops the run
+  // (debug run pa-cms 48299940165, 2026-12-09). Write would let the token post a false pre-push-checks.
+  statusCheckNames: { minimumReleaseAge: null },
   // A fix for a GitHub advisory skips the wait and the package rules below. It comes in the next run,
   // at the lowest version that fixes it. Renovate needs Dependabot alerts read for it.
   vulnerabilityAlerts: { enabled: true },
