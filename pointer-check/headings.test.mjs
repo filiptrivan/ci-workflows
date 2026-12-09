@@ -212,3 +212,80 @@ test("a heading pointer's text wrapped in Markdown keeps a slash or hash opening
   });
   assert.deepEqual(check(dir).lines, []);
 });
+
+// A glossary whose index is a table of its groups, and whose terms are the headwords of the group
+// files in a `glossary/` folder beside it. Its Old name list is a file and a folder of files there.
+const GLOSSARY = {
+  "GLOSSARY.md": "# Terms\n\n| Group | File |\n|---|---|\n| Orders | [glossary/orders.md](glossary/orders.md) |\n\n### Payment\n",
+  "glossary/orders.md":
+    "# Orders\n\n**Packable order** (admin copy: *Spremno*):\nAn order whose lines are in full, an\n" +
+    "**Covered order** included.\n_Avoid_: ready\n\n**Hitna obrada**:\nThe board.\n\n" +
+    "```\n**Fenced term**\n```\n**Wrapped order**: after a fence.\n",
+  "glossary/payment.md": "# Payment\n\n**Predračun**:\nA pro forma.\n",
+  "glossary/archive/old.md": "# Old\n\n**Archived term**:\nGone.\n",
+  "glossary/old-names.json": JSON.stringify([{ old: "Ready order", new: "Packable order" }]),
+  "glossary/old-names/payment.json": JSON.stringify([
+    { old: "Shelf finding", new: "Shelf count mismatch" },
+    { old: "push run", new: "Deploy-watch", plural: false },
+  ]),
+};
+
+test("a glossary pointer resolves on a headword that opens a paragraph of a group file beside the index", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md":
+      'Terms: `GLOSSARY.md` → "Packable order", `GLOSSARY.md` → "Hitna obrada", `GLOSSARY.md` → "Predračun",\n' +
+      '`GLOSSARY.md` → "Wrapped order", `GLOSSARY.md` → "Covered order", `GLOSSARY.md` → "Archived term",\n' +
+      '`GLOSSARY.md` → "Fenced term".\n',
+  });
+  assert.deepEqual(check(dir).lines, [
+    'docs/live.md:2: `GLOSSARY.md` → "Covered order" resolves to nothing',
+    'docs/live.md:2: `GLOSSARY.md` → "Archived term" resolves to nothing',
+    'docs/live.md:3: `GLOSSARY.md` → "Fenced term" resolves to nothing',
+  ]);
+});
+
+test("a glossary pointer resolves on a group heading, in the index's table or as its heading, but never on a group file's title", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md": 'Groups: `GLOSSARY.md` → "Orders" and `GLOSSARY.md` → "Payment".\n',
+  });
+  assert.deepEqual(check(dir).lines, []);
+});
+
+test("a glossary pointer to an old name is refused with its new term, its plural too unless its row stops it", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md":
+      'Old: `GLOSSARY.md` → "Ready order", `GLOSSARY.md` → "Shelf findings", `GLOSSARY.md` → "Push run",\n' +
+      '`GLOSSARY.md` → "Push runs".\n',
+  });
+  const result = check(dir);
+  assert.deepEqual(result.lines, [
+    'docs/live.md:1: `GLOSSARY.md` → "Ready order" names an old name of the glossary: its new term is "Packable order"',
+    'docs/live.md:1: `GLOSSARY.md` → "Shelf findings" names an old name of the glossary: its new term is "Shelf count mismatch"',
+    'docs/live.md:1: `GLOSSARY.md` → "Push run" names an old name of the glossary: its new term is "Deploy-watch"',
+    'docs/live.md:2: `GLOSSARY.md` → "Push runs" resolves to nothing',
+  ]);
+  assert.equal(result.status, 1);
+});
+
+test("a glossary pointer to no term is refused", () => {
+  const dir = repo({ ...GLOSSARY, "docs/live.md": 'See `GLOSSARY.md` → "Pool".\n' });
+  const result = check(dir);
+  assert.deepEqual(result.lines, ['docs/live.md:1: `GLOSSARY.md` → "Pool" resolves to nothing']);
+  assert.equal(result.status, 1);
+});
+
+test("a glossary pointer from a sibling resolves in the glossary's repo, and is skipped when it is absent", () => {
+  const parent = mkdtempSync(join(tmpdir(), "pointer-check-"));
+  repo(GLOSSARY, parent, "umbrella");
+  const live = 'Terms: umbrella `GLOSSARY.md` → "Hitna obrada", umbrella `GLOSSARY.md` → "Ready order".\n';
+  const config = JSON.stringify({ siblings: { umbrella: ["../umbrella"] } });
+  const dir = repo({ ".pointer-check.jsonc": config, "docs/live.md": live }, parent);
+  assert.deepEqual(check(dir).lines, [
+    'docs/live.md:1: `umbrella GLOSSARY.md` → "Ready order" names an old name of the glossary: its new term is "Packable order"',
+  ]);
+  const alone = repo({ ".pointer-check.jsonc": config, "docs/live.md": live });
+  assert.deepEqual(check(alone).lines, []);
+});

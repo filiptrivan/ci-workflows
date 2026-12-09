@@ -63,7 +63,8 @@ export function pointersIn(text, { repo, file, kind, previous = "", next = "" })
       pointers.push({ column: match.index, ...pointer });
       const after = wrapped.slice(match.index + match[0].length);
       const heading = headingPointerAfter(pointer, match[0], after, { repo, file });
-      if (heading) pointers.push({ column: match.index, ...heading });
+      // The pointer itself, never a copy: its resolve() may set its refusal (headings.mjs `headingPointer`).
+      if (heading) pointers.push(Object.assign(heading, { column: match.index }));
     } else if (/^ADRs? ?-?\d{4}$/.test(content)) {
       const number = content.match(/\d{4}/)[0];
       pointers.push(adrPointer({ repo, prefix, number, display: shown(prefix, content), context: text, column: match.index }));

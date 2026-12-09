@@ -25,7 +25,10 @@
 //                     `CLAUDE.md` → "Repo info"; resolves when the Markdown file it lands on holds
 //                     exactly one heading, table row's first cell or bold run opening a line with
 //                     that text (how they are matched and ranked: headings.mjs
-//                     `headingPointer`). A Markdown file path, an arrow and a word without quotes
+//                     `headingPointer`). A glossary's index, a `GLOSSARY.md` with a `glossary/`
+//                     folder beside it, also lands on each headword of a group file in that folder,
+//                     and a text on its Old name list is refused with its new term. A Markdown file
+//                     path, an arrow and a word without quotes
 //                     fails whatever it names: where an unquoted text ends is a guess, so its
 //                     heading would go unchecked (headings.mjs `unquotedHeadingPointer`)
 //   any of the above prefixed with a sibling repo's name (`pa-cms/Backend/X.cs`, pa-cms `X.Y`,
