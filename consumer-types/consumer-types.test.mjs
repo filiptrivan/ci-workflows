@@ -1,0 +1,191 @@
+// Pins the Consumer types module at its two calls, check and refresh. Each test builds a fixture
+// consumer as a real git repo in a temp folder: a manifest, a TypeScript file that reads the API's
+// types, and the pinned tsc as its type check. A test asserts the findings or the written types.
+//
+//   node --test consumer-types/consumer-types.test.mjs
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+import { check, installPins, MANIFEST, PINS, refresh } from "./consumer-types.mjs";
+
+installPins();
+const TSC = join(PINS, "node_modules", "typescript", "bin", "tsc");
+
+const brand = (fields) => ({ type: "object", required: Object.keys(fields), properties: Object.fromEntries(Object.entries(fields).map(([name, type]) => [name, { type }])) });
+const listBrands = (mark = {}) => ({
+  ...mark,
+  responses: { 200: { description: "OK", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Brand" } } } } } },
+});
+
+/** A description of the brands API: `/api/Brands` (unless `routes` drops it) and the `Brand` schema with `fields`. */
+function description({ fields = { id: "integer", name: "string" }, routes = { "/api/Brands": { get: listBrands() } } } = {}) {
+  return JSON.stringify({ openapi: "3.0.1", info: { title: "Brands", version: "v1" }, paths: routes, components: { schemas: { Brand: brand(fields) } } });
+}
+
+const READER = `import type { components, paths } from "./api";
+type Brand = components["schemas"]["Brand"];
+export const nameOf = (brand: Brand): string => brand.name;
+export type ListBrands = paths["/api/Brands"]["get"];
+`;
+
+function git(dir, ...args) {
+  const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function write(dir, files) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+}
+
+/** A git repo holding `files`, committed on `main`. */
+function repo(files) {
+  const dir = mkdtempSync(join(tmpdir(), "consumer-types-test-"));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  write(dir, files);
+  git(dir, "add", "--all");
+  git(dir, "commit", "--quiet", "--message", "fixture");
+  return dir;
+}
+
+/** A fixture consumer whose src/read.ts reads `Brand.name` and `/api/Brands`, with `manifest` merged over a one-ref manifest. */
+function consumer(manifest = {}) {
+  return repo({
+    [MANIFEST]: JSON.stringify({
+      refs: ["main"],
+      typeCheck: `node ${JSON.stringify(TSC)} --project tsconfig.json --pretty false`,
+      types: [{ description: "openapi/api.json", path: "src/api.ts" }],
+      ...manifest,
+    }),
+    "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "esnext", moduleResolution: "bundler", target: "es2022" }, include: ["src"] }),
+    "src/api.ts": "export {};\n",
+    "src/read.ts": READER,
+  });
+}
+
+test("a description that no manifest names is not checked", async () => {
+  // A type check that always fails, so a check that ran would give a finding.
+  const dir = consumer({ typeCheck: "exit 1" });
+
+  const findings = await check({ "openapi/other.json": description({ fields: { id: "integer" } }) }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(findings, []);
+});
+
+test("an added field gives no finding", async () => {
+  const dir = consumer();
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", name: "string", slug: "string" } }) }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(findings, []);
+});
+
+test("a renamed field that a consumer reads gives one finding with its file, line and field", async () => {
+  const dir = consumer();
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir }]);
+
+  assert.equal(findings.length, 1, JSON.stringify(findings));
+  const [{ message, ...where }] = findings;
+  assert.deepEqual(where, { repo: "shop", ref: "main", file: "src/read.ts", line: 3, field: "name" });
+  assert.match(message, /^TS2339: Property 'name' does not exist/);
+});
+
+test("a removed route that a consumer calls gives one finding", async () => {
+  const dir = consumer();
+
+  const findings = await check({ "openapi/api.json": description({ routes: { "/api/Categories": { get: listBrands() } } }) }, [{ repo: "shop", dir }]);
+
+  assert.equal(findings.length, 1, JSON.stringify(findings));
+  const [{ message, ...where }] = findings;
+  assert.deepEqual(where, { repo: "shop", ref: "main", file: "src/read.ts", line: 4, field: "/api/Brands" });
+});
+
+test("a consumer with two refs gives findings for each ref", async () => {
+  const dir = consumer({ refs: ["main", "next"] });
+  git(dir, "branch", "next");
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(
+    findings.map(({ ref, file, field }) => ({ ref, file, field })),
+    [
+      { ref: "main", file: "src/read.ts", field: "name" },
+      { ref: "next", file: "src/read.ts", field: "name" },
+    ],
+  );
+});
+
+test("a check leaves the consumer's clone as it was", async () => {
+  const dir = consumer();
+
+  await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir }]);
+
+  assert.equal(readFileSync(join(dir, "src/api.ts"), "utf8"), "export {};\n");
+  assert.equal(git(dir, "worktree", "list").split("\n").length, 1);
+});
+
+/** An API's repo holding the description `text`, and the commit that holds it. */
+function provider(text) {
+  const dir = repo({ "openapi/api.json": text });
+  return { dir, sha: git(dir, "rev-parse", "HEAD") };
+}
+
+test("a types file with the x-browser-callable filter holds only the marked operations", async () => {
+  const routes = { "/api/Brands": { get: listBrands({ "x-browser-callable": true }) }, "/api/Secrets": { get: listBrands() } };
+  const api = provider(description({ routes }));
+  const dir = consumer({
+    types: [
+      { description: "openapi/api.json", path: "src/api.ts" },
+      { description: "openapi/api.json", path: "src/api-browser.ts", filter: { withExtension: "x-browser-callable" } },
+    ],
+  });
+
+  await refresh(api.sha, [{ repo: "shop", dir }], { provider: api.dir });
+
+  const browser = readFileSync(join(dir, "src/api-browser.ts"), "utf8");
+  assert.match(browser, /"\/api\/Brands": \{/);
+  assert.doesNotMatch(browser, /\/api\/Secrets/);
+  assert.match(readFileSync(join(dir, "src/api.ts"), "utf8"), /"\/api\/Secrets": \{/);
+});
+
+test("a types file with a path prefix filter holds every other path", async () => {
+  const routes = { "/api/Brands": { get: listBrands() }, "/api/Storefront/Brands": { get: listBrands() } };
+  const api = provider(description({ routes }));
+  const dir = consumer({ types: [{ description: "openapi/api.json", path: "src/api.ts", filter: { withoutPathPrefix: "/api/Storefront/" } }] });
+
+  await refresh(api.sha, [{ repo: "shop", dir }], { provider: api.dir });
+
+  const types = readFileSync(join(dir, "src/api.ts"), "utf8");
+  assert.match(types, /"\/api\/Brands": \{/);
+  assert.doesNotMatch(types, /"\/api\/Storefront\/Brands"/);
+});
+
+test("refresh with a changed description writes new types and names the consumer; with an unchanged one it writes nothing", async () => {
+  const api = provider(description());
+  const dir = consumer();
+
+  assert.deepEqual(await refresh(api.sha, [{ repo: "shop", dir }], { provider: api.dir }), [{ repo: "shop", files: ["src/api.ts"] }]);
+  assert.match(readFileSync(join(dir, "src/api.ts"), "utf8"), /name: string;/);
+  git(dir, "commit", "--quiet", "--all", "--message", "types");
+
+  assert.deepEqual(await refresh(api.sha, [{ repo: "shop", dir }], { provider: api.dir }), []);
+  assert.equal(git(dir, "status", "--porcelain"), "");
+
+  write(api.dir, { "openapi/api.json": description({ fields: { id: "integer", name: "string", slug: "string" } }) });
+  git(api.dir, "commit", "--quiet", "--all", "--message", "slug");
+  const changed = git(api.dir, "rev-parse", "HEAD");
+
+  assert.deepEqual(await refresh(changed, [{ repo: "shop", dir }], { provider: api.dir }), [{ repo: "shop", files: ["src/api.ts"] }]);
+  assert.match(readFileSync(join(dir, "src/api.ts"), "utf8"), /slug: string;/);
+});
