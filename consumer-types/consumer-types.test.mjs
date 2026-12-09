@@ -6,12 +6,19 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { check, installPins, MANIFEST, PINS, refresh } from "./consumer-types.mjs";
+import { check, installPins, MANIFEST, PINS, refresh, RENAME_RULE } from "./consumer-types.mjs";
+
+const CLI = fileURLToPath(new URL("./consumer-types.mjs", import.meta.url));
+
+// Each temp folder a test makes, removed once the file's tests end.
+const made = [];
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 installPins();
 const TSC = join(PINS, "node_modules", "typescript", "bin", "tsc");
@@ -33,8 +40,11 @@ export const nameOf = (brand: Brand): string => brand.name;
 export type ListBrands = paths["/api/Brands"]["get"];
 `;
 
+// A fixed identity, and no signing, so a person's global git config never fails a fixture's commit.
+const IDENTITY = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+
 function git(dir, ...args) {
-  const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+  const result = spawnSync("git", [...IDENTITY, ...args], { cwd: dir, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
@@ -49,9 +59,8 @@ function write(dir, files) {
 /** A git repo holding `files`, committed on `main`. */
 function repo(files) {
   const dir = mkdtempSync(join(tmpdir(), "consumer-types-test-"));
+  made.push(dir);
   git(dir, "init", "--quiet", "--initial-branch=main");
-  git(dir, "config", "user.email", "test@example.com");
-  git(dir, "config", "user.name", "Test");
   write(dir, files);
   git(dir, "add", "--all");
   git(dir, "commit", "--quiet", "--message", "fixture");
@@ -188,4 +197,78 @@ test("refresh with a changed description writes new types and names the consumer
 
   assert.deepEqual(await refresh(changed, [{ repo: "shop", dir }], { provider: api.dir }), [{ repo: "shop", files: ["src/api.ts"] }]);
   assert.match(readFileSync(join(dir, "src/api.ts"), "utf8"), /slug: string;/);
+});
+
+test("a ref's own manifest decides what is checked at that ref", async () => {
+  // The clone names another description; the ref "next" names this one, its types in a folder the
+  // ref does not hold yet.
+  const dir = consumer({ refs: ["main", "next"], types: [{ description: "openapi/other.json", path: "src/api.ts" }] });
+  git(dir, "checkout", "--quiet", "-b", "next");
+  write(dir, {
+    [MANIFEST]: JSON.stringify({
+      refs: ["next"],
+      typeCheck: `node ${JSON.stringify(TSC)} --project tsconfig.json --pretty false`,
+      types: [{ description: "openapi/api.json", path: "src/generated/api.ts" }],
+    }),
+    "src/read.ts": READER.replace('"./api"', '"./generated/api"'),
+  });
+  git(dir, "commit", "--quiet", "--all", "--message", "types move");
+  git(dir, "checkout", "--quiet", "main");
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(
+    findings.map(({ ref, file, field }) => ({ ref, file, field })),
+    [{ ref: "next", file: "src/read.ts", field: "name" }],
+  );
+});
+
+test("a diagnostic under a turbo prefix names its file from the repo's root", async () => {
+  const printed = "web:typecheck: src/read.ts(3,58): error TS2339: Property 'name' does not exist on type '{ id: number; }'.";
+  const dir = consumer({ typeCheck: `echo ${JSON.stringify(printed)}; exit 2` });
+  write(dir, { "apps/web/package.json": JSON.stringify({ name: "web" }) });
+  git(dir, "add", "--all");
+  git(dir, "commit", "--quiet", "--message", "workspace");
+
+  const findings = await check({ "openapi/api.json": description() }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(
+    findings.map(({ file, line, field }) => ({ file, line, field })),
+    [{ file: "apps/web/src/read.ts", line: 3, field: "name" }],
+  );
+});
+
+test("a failed type check that prints no diagnostic is one finding of no file, holding its output", async () => {
+  const dir = consumer({ typeCheck: `echo 'Command "typecheck" not found'; exit 1` });
+
+  const findings = await check({ "openapi/api.json": description() }, [{ repo: "shop", dir }]);
+
+  assert.deepEqual(findings, [{ repo: "shop", ref: "main", file: null, line: null, field: null, message: 'Command "typecheck" not found' }]);
+});
+
+/** The CLI run with `args`: its exit code and what it printed. */
+function cli(...args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+  return { status: result.status, out: result.stdout + result.stderr };
+}
+
+test("the check command prints each finding and the rename rule, and exits 1", () => {
+  const api = provider(description({ fields: { id: "integer", title: "string" } }));
+  const dir = consumer();
+
+  const { status, out } = cli("check", "--provider", api.dir, `shop=${dir}`);
+
+  assert.equal(status, 1, out);
+  assert.match(out, /^shop main src\/read\.ts:3 name\n  TS2339: Property 'name' does not exist/);
+  assert.ok(out.endsWith(`\n${RENAME_RULE}\n`), out);
+});
+
+test("a bad manifest stops the command with exit 2, naming what is wrong", () => {
+  const api = provider(description());
+  const dir = consumer({ refs: [] });
+
+  const { status, out } = cli("check", "--provider", api.dir, `shop=${dir}`);
+
+  assert.equal(status, 2, out);
+  assert.match(out, /consumer-types\.json: "refs" is a list of one or more ref names/);
 });

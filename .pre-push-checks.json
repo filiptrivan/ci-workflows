@@ -4,41 +4,31 @@
       "name": "pointer check tests",
       "fast": false,
       "command": "node --test pointer-check/*.test.mjs",
-      "ci": [
-        "pointer check tests"
-      ]
+      "ci": ["pointer check tests"]
     },
     {
       "name": "workflow policy tests",
       "fast": false,
       "command": "node --test workflow-policy/*.test.mjs",
-      "ci": [
-        "workflow policy tests"
-      ]
+      "ci": ["workflow policy tests"]
     },
     {
       "name": "check moments tests",
       "fast": false,
       "command": "node --test check-moments/*.test.mjs",
-      "ci": [
-        "check moments tests"
-      ]
+      "ci": ["check moments tests"]
     },
     {
       "name": "consumer types tests",
       "fast": false,
       "command": "node --test consumer-types/consumer-types.test.mjs",
-      "ci": [
-        "consumer types tests"
-      ]
+      "ci": ["consumer types tests"]
     },
     {
       "name": "size cap",
       "fast": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",
-      "ci": [
-        "size-cap / size cap"
-      ]
+      "ci": ["size-cap / size cap"]
     }
   ]
 }

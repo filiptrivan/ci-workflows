@@ -55,8 +55,8 @@ export const RENAME_RULE =
 /** The folder of the pinned tools; node_modules/typescript/bin/tsc is the pinned tsc. */
 export const PINS = HERE;
 
-// How long a process waits for another's npm ci of the pins: one install takes a few seconds with
-// npm's cache warm, so 10 minutes leaves room for a cold cache.
+// How long a process waits for another's npm ci of the pins: one install took 2.7 s on the Factory
+// box with npm's cache warm (2026-12-09), so 10 minutes leaves room for a cold cache.
 const INSTALL_PATIENCE_MS = 10 * 60 * 1000;
 
 /** Installs the pins with npm ci when node_modules was not installed from this package-lock.json. One process at a time installs. */
@@ -88,29 +88,34 @@ export function installPins() {
 
 /**
  * Type-checks each consumer at each of its refs against `descriptions` ({ [description path]: its
- * JSON text }), and returns each finding as { repo, ref, file, line, field, message }. A consumer
- * that names none of the descriptions is not checked. No findings means green.
+ * JSON text }), and returns each finding as { repo, ref, file, line, field, message }. A ref whose
+ * manifest names none of the descriptions is not checked. No findings means green.
+ *
+ * `field` is the first name the diagnostic quotes: the field of a TS2339 ("Property 'name' does not
+ * exist"), the route of a removed path. In another kind of diagnostic it may be a type or a value,
+ * and `message` holds the whole diagnostic.
  */
 export async function check(descriptions, consumers) {
   const findings = [];
   for (const { repo, dir } of consumers) {
-    const manifest = readManifest(dir);
-    if (!manifest.types.some(({ description }) => Object.hasOwn(descriptions, description))) continue;
-    for (const ref of manifest.refs) {
+    const clone = readManifest(dir);
+    for (const ref of clone.refs) {
+      const rev = revOf(dir, ref);
+      // The ref's own manifest when it has one, since its types may lie elsewhere than the clone's.
+      const shown = spawn("git", ["show", `${rev}:${MANIFEST}`], dir);
+      const manifest = shown.status === 0 ? parseManifest(shown.stdout, `${ref}:${MANIFEST}`) : clone;
+      const named = manifest.types.filter(({ description }) => Object.hasOwn(descriptions, description));
+      if (named.length === 0) continue;
       const checkout = mkdtempSync(join(tmpdir(), "consumer-types-"));
       try {
-        run("git", ["worktree", "add", "--detach", checkout, revOf(dir, ref)], dir);
-        // The ref's own manifest, when it has one, since its types may lie elsewhere than the clone's.
-        const own = existsSync(join(checkout, MANIFEST)) ? readManifest(checkout) : manifest;
-        for (const types of own.types.filter(({ description }) => Object.hasOwn(descriptions, description))) {
-          writeFileSync(join(checkout, types.path), await typesOf(descriptions[types.description], types));
-        }
-        const result = spawnSync("sh", ["-c", own.typeCheck], { cwd: checkout, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+        run("git", ["worktree", "add", "--detach", checkout, rev], dir);
+        for (const types of named) writeTypes(checkout, types, await typesOf(descriptions[types.description], types));
+        const result = spawn("sh", ["-c", manifest.typeCheck], checkout);
         if (result.status !== 0) findings.push(...findingsOf(`${result.stdout}\n${result.stderr}`, checkout).map((finding) => ({ repo, ref, ...finding })));
       } finally {
-        spawnSync("git", ["worktree", "remove", "--force", checkout], { cwd: dir });
+        spawn("git", ["worktree", "remove", "--force", checkout], dir);
         rmSync(checkout, { recursive: true, force: true });
-        spawnSync("git", ["worktree", "prune"], { cwd: dir });
+        spawn("git", ["worktree", "prune"], dir);
       }
     }
   }
@@ -130,8 +135,7 @@ export async function refresh(sha, consumers, { provider }) {
       const text = await typesOf(run("git", ["show", `${sha}:${types.description}`], provider), types);
       const path = join(dir, types.path);
       if (existsSync(path) && readFileSync(path, "utf8") === text) continue;
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
+      writeTypes(dir, types, text);
       files.push(types.path);
     }
     if (files.length > 0) changed.push({ repo, files });
@@ -139,12 +143,24 @@ export async function refresh(sha, consumers, { provider }) {
   return changed;
 }
 
+/** Writes `text` to the types file of the manifest entry `types` in the checkout at `root`, its folder made first. */
+function writeTypes(root, types, text) {
+  const path = join(root, types.path);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
 /** The manifest of the checkout at `dir`, checked. */
 export function readManifest(dir) {
   const path = join(dir, MANIFEST);
   if (!existsSync(path)) throw new Error(`${path} is missing: each consumer declares itself in ${MANIFEST}`);
-  const manifest = JSON.parse(readFileSync(path, "utf8"));
-  const bad = (why) => new Error(`${path}: ${why}`);
+  return parseManifest(readFileSync(path, "utf8"), path);
+}
+
+/** The manifest of the JSON text `text`, checked; `where` names it in an error. */
+function parseManifest(text, where) {
+  const manifest = JSON.parse(text);
+  const bad = (why) => new Error(`${where}: ${why}`);
   if (!Array.isArray(manifest.refs) || manifest.refs.length === 0 || !manifest.refs.every((ref) => typeof ref === "string" && ref))
     throw bad('"refs" is a list of one or more ref names');
   if (typeof manifest.typeCheck !== "string" || !manifest.typeCheck) throw bad('"typeCheck" is a shell command');
@@ -154,25 +170,29 @@ export function readManifest(dir) {
     if (isAbsolute(types.path) || normalize(types.path).startsWith(".."))
       throw bad(`"${types.path}" is not a path inside the repo`);
     const kinds = Object.keys(types.filter ?? {});
-    if (types.filter !== undefined && (kinds.length !== 1 || !["withExtension", "withoutPathPrefix"].includes(kinds[0]) || typeof types.filter[kinds[0]] !== "string"))
-      throw bad(`the filter of "${types.path}" is { "withExtension": "<x-name>" } or { "withoutPathPrefix": "<prefix>" }`);
+    if (types.filter !== undefined && (kinds.length !== 1 || !Object.hasOwn(FILTERS, kinds[0]) || typeof types.filter[kinds[0]] !== "string"))
+      throw bad(`the filter of "${types.path}" is one of ${Object.keys(FILTERS).map((kind) => `{ "${kind}": "<text>" }`).join(", ")}`);
   }
   return manifest;
 }
 
+/** Each filter kind, to whether it keeps the operation `operation` of the path `path`, given the filter's text. */
+const FILTERS = {
+  withExtension: (mark) => (path, operation) => Boolean(operation?.[mark]),
+  withoutPathPrefix: (prefix) => (path) => !path.startsWith(prefix),
+};
+
 // The operations of a path item; its other keys (parameters, summary, servers) are not operations.
 const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
-/** The description `description` holding only what `filter` keeps. A path item left with no operation goes. */
+/** The description `description` holding only the operations `filter` keeps. A path item left with no operation goes. */
 function filtered(description, filter) {
   if (!filter) return description;
+  const [[kind, text]] = Object.entries(filter);
+  const keeps = FILTERS[kind](text);
   const paths = {};
   for (const [path, item] of Object.entries(description.paths ?? {})) {
-    if (filter.withoutPathPrefix !== undefined) {
-      if (!path.startsWith(filter.withoutPathPrefix)) paths[path] = item;
-      continue;
-    }
-    const kept = Object.fromEntries(Object.entries(item).filter(([key, operation]) => !METHODS.includes(key) || operation?.[filter.withExtension]));
+    const kept = Object.fromEntries(Object.entries(item).filter(([key, operation]) => !METHODS.includes(key) || keeps(path, operation)));
     if (METHODS.some((method) => Object.hasOwn(kept, method))) paths[path] = kept;
   }
   return { ...description, paths };
@@ -190,7 +210,7 @@ async function typesOf(text, types) {
 /** The commit of `ref` in the clone at `dir`: origin's when the clone has it, else the local one. */
 function revOf(dir, ref) {
   for (const name of [`refs/remotes/origin/${ref}`, ref]) {
-    const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${name}^{commit}`], { cwd: dir, encoding: "utf8" });
+    const found = spawn("git", ["rev-parse", "--verify", "--quiet", `${name}^{commit}`], dir);
     if (found.status === 0) return found.stdout.trim();
   }
   throw new Error(`${dir} has no ref ${ref}, nor origin/${ref}`);
@@ -247,7 +267,7 @@ const folders = new Map();
 function packageFolders(root) {
   if (!folders.has(root)) {
     const byName = new Map();
-    const listed = spawnSync("git", ["ls-files", "-z", "--", "package.json", "**/package.json"], { cwd: root, encoding: "utf8" });
+    const listed = spawn("git", ["ls-files", "-z", "--", "package.json", "**/package.json"], root);
     for (const path of (listed.stdout ?? "").split("\0").filter(Boolean)) {
       const name = JSON.parse(readFileSync(join(root, path), "utf8")).name;
       if (name) byName.set(name, dirname(path));
@@ -257,9 +277,14 @@ function packageFolders(root) {
   return folders.get(root);
 }
 
+/** The result of `command` run at `cwd`: its status, stdout and stderr. A type check prints much, so the buffer is large. */
+function spawn(command, args, cwd) {
+  return spawnSync(command, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+}
+
 /** The stdout of `command` run at `cwd`; it throws with stderr when the command fails. */
 function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const result = spawn(command, args, cwd);
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}: ${result.stderr || result.error?.message}`);
   return result.stdout;
 }
