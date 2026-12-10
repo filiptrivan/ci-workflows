@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/claude-gate.yml b/.github/workflows/claude-gate.yml
-index be6fa77..3eb424f 100644
+index be6fa77..5268da9 100644
 --- a/.github/workflows/claude-gate.yml
 +++ b/.github/workflows/claude-gate.yml
 @@ -28,11 +28,6 @@ on:
@@ -33,8 +33,9 @@ index be6fa77..3eb424f 100644
              CROSS-REPO: ${{ inputs.cross_repo != '' && 'enabled' || 'disabled' }}
  
              You are the autonomous review gate for this repository. Routine PRs have NO required human
-             reviewer, so the verdict you emit is load-bearing. Review the FULL cumulative PR diff (base..head).
-+            Review only what this PR changes. Report no debt in code the PR does not change, and file no issue.
+-            reviewer, so the verdict you emit is load-bearing. Review the FULL cumulative PR diff (base..head).
++            reviewer, so the verdict you emit is load-bearing. Review the FULL cumulative PR diff (base..head),
++            and only what this PR changes: report no debt in code the PR does not change, and file no issue.
              Follow the conventions in CLAUDE.md.
  
              ## This repository's review focus (block class, owner-reserved, conventions, skip list)

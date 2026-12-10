@@ -1,6 +1,9 @@
-// Pins what the Claude review gate may do: review its pull request's own change, and file no issue.
-// A model's own judgment that some older code is debt is not work a person decided, so the gate
-// gets no `gh issue` tool and its prompt asks for no issue.
+// Pins that the Claude review gate files no issue: it reviews its pull request's own change. Its
+// `arch_audit` lens filed `tech-debt` issues on a model's own judgment that older code was debt, and
+// pacms-workspace#4689 (2026-12-10) removed it, since no person decided that work. So the gate gives
+// its model no `gh issue` tool, and its prompt names no debt label.
+//
+// Two halves: the rule fails on the gate as it was, then it runs over the gate here.
 //
 //   node --test workflow-policy/review-gate.test.mjs
 
@@ -12,18 +15,22 @@ import { fileURLToPath } from "node:url";
 import { effectiveWorkflows } from "./workflows.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-// As it takes effect, so an edit waiting in `.afk/workflows/` counts.
-const gate = effectiveWorkflows(ROOT).find(({ name }) => name === "claude-gate.yml").text;
 
-test("the review gate gives its model no gh issue tool", () => {
-  assert.doesNotMatch(gate, /Bash\(gh issue/);
+/** A `gh issue` tool the model may run, or a label that only a filed issue carries. */
+const FILES_AN_ISSUE = /Bash\(gh issue|gh issue create|tech-debt|audit:claude/;
+
+/** The gate's tool list and filing step before the lens went. */
+const OLD_GATE = `
+          claude_args: "--allowed-tools \\"Write,Bash(gh pr comment:*),Bash(gh issue create:*)\\""
+            - Create with: \`gh issue create --label tech-debt --label audit:claude\`.
+`;
+
+test("the rule catches the gate that filed issues", () => {
+  assert.match(OLD_GATE, FILES_AN_ISSUE);
 });
 
-test("the review gate's prompt asks for no issue and no debt label", () => {
-  assert.doesNotMatch(gate, /gh issue create/);
-  assert.doesNotMatch(gate, /tech-debt|audit:claude/);
-});
-
-test("the review gate has no arch_audit lens", () => {
-  assert.doesNotMatch(gate, /arch_audit|ARCH AUDIT/);
+test("the review gate, as it takes effect, files no issue", () => {
+  // As it takes effect, so an edit waiting in `.afk/workflows/` counts.
+  const gate = effectiveWorkflows(ROOT).find(({ name }) => name === "claude-gate.yml").text;
+  assert.doesNotMatch(gate, FILES_AN_ISSUE);
 });
