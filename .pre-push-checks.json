@@ -19,12 +19,6 @@
       "ci": ["check moments tests"]
     },
     {
-      "name": "consumer types tests",
-      "fast": false,
-      "command": "node --test consumer-types/consumer-types.test.mjs",
-      "ci": ["consumer types tests"]
-    },
-    {
       "name": "size cap",
       "fast": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",

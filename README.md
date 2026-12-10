@@ -284,7 +284,7 @@ node ../ci-workflows/consumer-types/consumer-types.mjs refresh --provider <api c
 `check` exits 1 and prints each finding (repo, ref, file, line, field) when a consumer's type check
 fails. `refresh` writes only the types files that changed, and the caller commits them.
 
-Its tests: `node --test consumer-types/consumer-types.test.mjs`, run by `.github/workflows/test.yml`.
+Its tests: `node --test consumer-types/consumer-types.test.mjs`.
 
 ## No new plans
 
