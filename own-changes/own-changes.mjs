@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from "node:fs";
 
 /** The parents of the commit being made: HEAD, then each commit that MERGE_HEAD names. */
-function stagedParents(git) {
+export function stagedParents(git) {
   const mergeHead = git(["rev-parse", "--git-path", "MERGE_HEAD"]).trim();
   return ["HEAD", ...(existsSync(mergeHead) ? readFileSync(mergeHead, "utf8").split("\n").filter(Boolean) : [])];
 }

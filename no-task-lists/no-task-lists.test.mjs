@@ -55,13 +55,21 @@ function run(dir, ...args) {
   return { status, output: stdout + stderr };
 }
 
-/** Each call CI makes: whole-tree, and whole-tree with a base. */
-const ciCalls = (dir) => [run(dir), run(dir, "--base", git(dir, "rev-parse", "HEAD~1"))];
+/**
+ * The check's three calls on `files` added on top of a first commit: the hook's (`--staged`, the
+ * files staged), and CI's whole-tree call bare and with `--base` (the files committed past the hook).
+ */
+function eachCall(t, files) {
+  const staged = run(repo(t, {}, files), "--staged");
+  const dir = repo(t, {}, files);
+  git(dir, "commit", "-q", "--no-verify", "-m", "a commit past the hook");
+  return [staged, run(dir), run(dir, "--base", "HEAD~1")];
+}
 
 const LISTS = { "TODO.md": "- [ ] a task\n", "docs/todo-list.md": "- [ ] a task\n" };
 
 const COMMENTS = {
-  "src/Order.cs": "class Order\n{\n    // TODO: round the price\n}\n",
+  "src/Order.cs": "class Order\n{\n// TODO: round the price\n}\n",
   "scripts/run.sh": "#!/bin/sh\n# FIXME quote the path\necho run\n",
   "docs/guide.md": "# Guide\n\n<!-- XXX the second half -->\n",
 };
@@ -72,56 +80,41 @@ const PROSE = {
   "src/TodoList.cs": "class TodoList {}\n",
 };
 
-test("--staged refuses TODO.md at the root and docs/todo-list.md, naming each path", (t) => {
-  const { status, output } = run(repo(t, {}, LISTS), "--staged");
-  assert.equal(status, 1);
-  assert.match(output, /^TODO\.md: a task list file/m);
-  assert.match(output, /^docs\/todo-list\.md: a task list file/m);
-});
-
-test("CI's calls refuse TODO.md at the root and docs/todo-list.md", (t) => {
-  for (const { status, output } of ciCalls(committed(t, LISTS))) {
+test("each call refuses TODO.md at the root and docs/todo-list.md, naming each path", (t) => {
+  for (const { status, output } of eachCall(t, LISTS)) {
     assert.equal(status, 1);
-    assert.match(output, /^TODO\.md: /m);
-    assert.match(output, /^docs\/todo-list\.md: /m);
+    assert.match(output, /^TODO\.md: a task list file/m);
+    assert.match(output, /^docs\/todo-list\.md: a task list file/m);
   }
 });
 
-test("--staged refuses a comment in C#, a shell script and Markdown, each with its path and line", (t) => {
-  const { status, output } = run(repo(t, {}, COMMENTS), "--staged");
-  assert.equal(status, 1);
-  assert.match(output, /^src\/Order\.cs:3: a task comment/m);
-  assert.match(output, /^scripts\/run\.sh:2: a task comment/m);
-  assert.match(output, /^docs\/guide\.md:3: a task comment/m);
-});
-
-test("CI's calls refuse the same comments, each with its path and line", (t) => {
-  for (const { status, output } of ciCalls(committed(t, COMMENTS))) {
+test("each call refuses a comment in C#, a shell script and Markdown, each with its path and line", (t) => {
+  for (const { status, output } of eachCall(t, COMMENTS)) {
     assert.equal(status, 1);
-    assert.match(output, /^src\/Order\.cs:3: /m);
-    assert.match(output, /^scripts\/run\.sh:2: /m);
-    assert.match(output, /^docs\/guide\.md:3: /m);
+    assert.match(output, /^src\/Order\.cs:3: a task comment/m);
+    assert.match(output, /^scripts\/run\.sh:2: a task comment/m);
+    assert.match(output, /^docs\/guide\.md:3: a task comment/m);
   }
 });
 
-test("each comment form is refused: //, #, /*, *, <!--, -- and '", (t) => {
+test("each comment form is refused: //, #, /*, *, <!--, -- and ', after a space, {, ; or )", (t) => {
   // Each form holds W for the word, so this file holds none of the forms itself.
   const words = ["TODO", "FIXME", "XXX"];
-  const forms = ["// W", "//W: x", "/// W", "# W", "/* W */", " * W", "/** W", "<!-- W", "-- W", "' W", "x = 1;  // @W"].map((form, at) =>
-    form.replace("W", words[at % words.length]),
-  );
+  const forms = [
+    "// W", "//W: x", "/// W", "# W", "/* W */", " * W", "/** W", "<!-- W", "-- W", "' W", "x = 1;  // @W",
+    "return <div>{/* W */}</div>;", "x = 1;// W", "foo() /*W*/", "{# W #}",
+  ].map((form, at) => form.replace("W", words[at % words.length]));
   const files = Object.fromEntries(forms.map((form, at) => [`src/f${at}.txt`, `${form}\n`]));
   const { status, output } = run(repo(t, {}, files), "--staged");
   assert.equal(status, 1);
   for (const at of forms.keys()) assert.match(output, new RegExp(`^src/f${at}\\.txt:1: `, "m"), forms[at]);
 });
 
-test("the word in a sentence, a string, a heading, a Markdown list item and a name passes", (t) => {
-  assert.equal(run(repo(t, {}, PROSE), "--staged").status, 0);
-  for (const { status, output } of ciCalls(committed(t, PROSE))) assert.equal(status, 0, output);
+test("the word in a sentence, a string, a heading, a Markdown list item and a name passes each call", (t) => {
+  for (const { status, output } of eachCall(t, PROSE)) assert.equal(status, 0, output);
 });
 
-test("the word only whole and in capitals is refused", (t) => {
+test("a longer word or a lower-case word passes", (t) => {
   const { status } = run(repo(t, {}, { "src/a.js": "// TODOS\n// todo: lower case\n// XXXL size\n" }), "--staged");
   assert.equal(status, 0);
 });
@@ -144,10 +137,6 @@ test("--staged refuses a file renamed to todo.md", (t) => {
   const { status, output } = run(dir, "--staged");
   assert.equal(status, 1);
   assert.match(output, /^todo\.md: a task list file/m);
-});
-
-test("--staged passes a commit that touches no task list", (t) => {
-  assert.equal(run(repo(t, {}, { "src/a.mjs": "export const a = 1;\n" }), "--staged").status, 0);
 });
 
 test("--staged works on a repo's first commit", (t) => {

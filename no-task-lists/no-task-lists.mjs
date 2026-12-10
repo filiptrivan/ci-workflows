@@ -18,21 +18,24 @@
 // What it refuses:
 // - a file whose name matches todo*.md, in any case, in any folder;
 // - one of the three words, whole and in capitals, right after a comment opener (`//`, `#`, `/*`,
-//   `*`, `<!--`, `--` or `'`) that starts its line or follows a space. Only `<!--` opens a comment
-//   in a Markdown file, where `#` starts a heading and `*` a list item.
-// What it passes: the word in a sentence, after a quote that opens a string, and in a heading. So a
-// doc, or this header, may name the rule.
+//   `*`, `<!--`, `--` or `'`), more opener marks (`///`, `/**`, `@`) allowed between. The opener
+//   starts its line or follows a space, `{`, `;` or `)`, so a JSX comment is refused too. A `'`
+//   opens a comment only before a space. Only `<!--` opens a comment in a Markdown file, where `#`
+//   starts a heading and `*` a list item.
+// What it passes: the word in a sentence, after a quote that opens a string ("// TODO", 'TODO'),
+// and in a heading. So a doc, or this header, may name the rule.
+//
+// In a merge, a line is the merge's own only when it is added against each parent: a line that
+// one side brought belongs to that side, whose own commits were judged.
 
 import { spawnSync } from "node:child_process";
 
-import { ownChanges } from "../own-changes/own-changes.mjs";
+import { ownChanges, stagedParents } from "../own-changes/own-changes.mjs";
 
 const WORDS = "TODO|FIXME|XXX";
 const LIST_FILE = /(^|\/)todo[^/]*\.md$/i;
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
-// The opener, then any more opener marks (`///`, `/**`, `<!---`, `#!`, `@`), then the word. A `'`
-// opens a comment only before a space, so a string such as 'TODO' passes.
-const COMMENT = new RegExp(`(?:^|\\s)(?://|#|/\\*|\\*|<!--|--|'(?=\\s))[\\s/*!#@'-]*\\b(?:${WORDS})\\b`);
+const COMMENT = new RegExp(`(?:^|[\\s{;)])(?://|#|/\\*|\\*|<!--|--|'(?=\\s))[\\s/*!#@'-]*\\b(?:${WORDS})\\b`);
 const MARKDOWN_COMMENT = new RegExp(`(?:^|\\s)<!--[\\s!-]*\\b(?:${WORDS})\\b`);
 
 const TASK_BOARD = "A task goes on the team's task board or in an issue, never in a file of the repo";
@@ -77,24 +80,32 @@ function addedLines(diff) {
   return added;
 }
 
-function stagedRefusals() {
-  const run = (args) => mustGit(args);
-  // A deleted file adds nothing. A rename is a delete and an add, so its new name is judged.
-  const changed = [...ownChanges(run)].filter(([, letter]) => letter !== "D");
-  const added = changed.filter(([, letter]) => letter === "A").map(([path]) => path);
-  const refusals = nameRefusals(added);
-  if (changed.length === 0) return refusals;
+/** The lines the index adds to `paths` against `parent` (null: HEAD, so an unborn HEAD works too). */
+function addedAgainst(parent, paths) {
   const diff = mustGit([
     "diff", "--cached", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
-    "--src-prefix=a/", "--dst-prefix=b/", "--", ...changed.map(([path]) => path),
+    "--src-prefix=a/", "--dst-prefix=b/", ...(parent ? [parent] : []), "--", ...paths,
   ]);
-  for (const [path, line, text] of addedLines(diff)) refusals.push(...lineRefusal(path, line, text));
+  return addedLines(diff);
+}
+
+function stagedRefusals() {
+  // A deleted file adds nothing. A rename is a delete and an add, so its new name is judged.
+  const changed = [...ownChanges(mustGit)].filter(([, letter]) => letter !== "D");
+  const refusals = nameRefusals(changed.filter(([, letter]) => letter === "A").map(([path]) => path));
+  if (changed.length === 0) return refusals;
+  const paths = changed.map(([path]) => path);
+  const [, ...merged] = stagedParents(mustGit);
+  const addedByEach = merged.map((parent) => new Set(addedAgainst(parent, paths).map(([path, line]) => `${path}:${line}`)));
+  for (const [path, line, text] of addedAgainst(null, paths)) {
+    if (addedByEach.every((added) => added.has(`${path}:${line}`))) refusals.push(...lineRefusal(path, line, text));
+  }
   return refusals;
 }
 
 function treeRefusals() {
   const refusals = nameRefusals(mustGit(["ls-files", "-z"]).split("\0").filter(Boolean));
-  // git grep exits 1 when it finds nothing. -I skips a binary file, -w matches the word whole.
+  // git grep exits 1 when it finds nothing, which is a pass.
   const found = mustGit(["grep", "--cached", "-I", "-n", "-z", "-w", "-E", WORDS], [0, 1]);
   for (const row of found.split("\n").filter(Boolean)) {
     const [path, line, text] = row.split("\0");

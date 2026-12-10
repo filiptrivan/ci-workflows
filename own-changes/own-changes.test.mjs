@@ -154,15 +154,29 @@ test("the pointer check refuses the same pointer when the resolution writes it",
 
 /* ------------------------------------------------------------------------------ No task lists */
 
-test("the no task lists check passes a task list that origin's side brought into the merge unchanged", (t) => {
-  const { status, out } = run(conflictedMerge(t, { theirs: { "todo.md": "- [ ] a task\n" } }), NO_TASK_LISTS);
+const TASK_COMMENT = "<!-- TODO resolve -->\n";
+
+test("the no task lists check passes a task list and a task comment that origin's side brought into the merge unchanged", (t) => {
+  const merge = conflictedMerge(t, { theirs: { "todo.md": "- [ ] a task\n", "docs/origin.md": TASK_COMMENT } });
+  const { status, out } = run(merge, NO_TASK_LISTS);
   assert.equal(status, 0, out);
 });
 
-test("the no task lists check refuses a task comment when the resolution writes it", (t) => {
-  const merge = conflictedMerge(t, { theirs: { "todo.md": "- [ ] a task\n" }, resolution: { "notes.md": "<!-- TODO resolve -->\n" } });
+test("the no task lists check refuses the same comment when the resolution writes it", (t) => {
+  const merge = conflictedMerge(t, { theirs: { "docs/origin.md": TASK_COMMENT }, resolution: { "notes.md": TASK_COMMENT } });
   const { status, out } = run(merge, NO_TASK_LISTS);
   assert.equal(status, 1, out);
   assert.match(out, /^notes\.md:1: a task comment/m);
-  assert.doesNotMatch(out, /todo\.md/);
+  assert.doesNotMatch(out, /docs\/origin\.md/);
+});
+
+test("the no task lists check passes a task comment that origin added to a file both sides changed", (t) => {
+  const shared = "a\nb\nc\nd\ne\n";
+  const merge = conflictedMerge(t, {
+    base: { "shared.md": shared },
+    ours: { "shared.md": `ours\n${shared}` },
+    theirs: { "shared.md": `${shared}${TASK_COMMENT}` },
+  });
+  const { status, out } = run(merge, NO_TASK_LISTS);
+  assert.equal(status, 0, out);
 });
