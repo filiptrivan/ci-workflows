@@ -212,3 +212,94 @@ test("a heading pointer's text wrapped in Markdown keeps a slash or hash opening
   });
   assert.deepEqual(check(dir).lines, []);
 });
+
+// A glossary whose index is a table of its groups, and whose terms are the headwords of the group
+// files in a `glossary/` folder beside it. Its Old name list is a file and a folder of files there.
+const GLOSSARY = {
+  "GLOSSARY.md": "# Terms\n\n| Group | File |\n|---|---|\n| Orders | [glossary/orders.md](glossary/orders.md) |\n\n### Payment\n",
+  "glossary/orders.md":
+    "# Orders\n\n**Packable order** (admin copy: *Spremno*):\nAn order whose lines are in full, an\n" +
+    "**Covered order** included.\n_Avoid_: ready\n\n**Order board**:\nThe board.\n\n" +
+    "```\n**Fenced term**\n```\n**Wrapped order**: after a fence.\n",
+  "glossary/payment.md": "# Payment\n**Invoice**:\nA bill.\n",
+  "glossary/archive/old.md": "# Old\n\n**Archived term**:\nGone.\n",
+  "glossary/old-names.json": JSON.stringify([{ old: "Ready order", new: "Packable order" }]),
+  "glossary/old-names/payment.json": JSON.stringify([
+    { old: "Stock box", new: "Stock crate" },
+    { old: "Delivery copy", new: "Delivery note" },
+    { old: "hold run", new: "Hold window", plural: false },
+    { old: "Lost name" },
+  ]),
+  // Files that are no Old name list give no rows, and stop no run.
+  "glossary/old-names/broken.json": "[{ not json",
+  "glossary/old-names/object.json": JSON.stringify({ old: "Single row", new: "Packable order" }),
+};
+
+test("a glossary pointer resolves on a headword that opens a paragraph of a group file beside the index", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md":
+      'Terms: `GLOSSARY.md` → "Packable order", `GLOSSARY.md` → "Order board", `GLOSSARY.md` → "Invoice",\n' +
+      '`GLOSSARY.md` → "Wrapped order", `GLOSSARY.md` → "Covered order", `GLOSSARY.md` → "Archived term",\n' +
+      '`GLOSSARY.md` → "Fenced term".\n',
+  });
+  assert.deepEqual(check(dir).lines, [
+    'docs/live.md:2: `GLOSSARY.md` → "Covered order" resolves to nothing',
+    'docs/live.md:2: `GLOSSARY.md` → "Archived term" resolves to nothing',
+    'docs/live.md:3: `GLOSSARY.md` → "Fenced term" resolves to nothing',
+  ]);
+});
+
+test("a glossary pointer resolves on a group heading, in the index's table or as its heading, but never on a group file's title", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md": 'Groups: `GLOSSARY.md` → "Orders" and `GLOSSARY.md` → "Payment".\n',
+  });
+  assert.deepEqual(check(dir).lines, []);
+});
+
+test("a glossary pointer to an old name is refused with its new term, its plural too unless its row stops it", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md":
+      'Old: `GLOSSARY.md` → "Ready order", `GLOSSARY.md` → "Ready orders", `GLOSSARY.md` → "Stock boxes",\n' +
+      '`GLOSSARY.md` → "Delivery copies", `GLOSSARY.md` → "Hold run", `GLOSSARY.md` → "Hold runs".\n',
+  });
+  const result = check(dir);
+  assert.deepEqual(result.lines, [
+    'docs/live.md:1: `GLOSSARY.md` → "Ready order" names an old name of the glossary: its new term is "Packable order"',
+    'docs/live.md:1: `GLOSSARY.md` → "Ready orders" names an old name of the glossary: its new term is "Packable order"',
+    'docs/live.md:1: `GLOSSARY.md` → "Stock boxes" names an old name of the glossary: its new term is "Stock crate"',
+    'docs/live.md:2: `GLOSSARY.md` → "Delivery copies" names an old name of the glossary: its new term is "Delivery note"',
+    'docs/live.md:2: `GLOSSARY.md` → "Hold run" names an old name of the glossary: its new term is "Hold window"',
+    'docs/live.md:2: `GLOSSARY.md` → "Hold runs" resolves to nothing',
+  ]);
+  assert.equal(result.status, 1);
+});
+
+test("a glossary pointer to no term is refused, a row or file that is no Old name list naming none", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "docs/live.md": 'See `GLOSSARY.md` → "Pool", `GLOSSARY.md` → "Lost name" and `GLOSSARY.md` → "Single row".\n',
+  });
+  const result = check(dir);
+  assert.deepEqual(result.lines, [
+    'docs/live.md:1: `GLOSSARY.md` → "Pool" resolves to nothing',
+    'docs/live.md:1: `GLOSSARY.md` → "Lost name" resolves to nothing',
+    'docs/live.md:1: `GLOSSARY.md` → "Single row" resolves to nothing',
+  ]);
+  assert.equal(result.status, 1);
+});
+
+test("a glossary pointer from a sibling resolves in the glossary's repo, and is skipped when it is absent", () => {
+  const parent = mkdtempSync(join(tmpdir(), "pointer-check-"));
+  repo(GLOSSARY, parent, "umbrella");
+  const live = 'Terms: umbrella `GLOSSARY.md` → "Order board", umbrella `GLOSSARY.md` → "Ready order".\n';
+  const config = JSON.stringify({ siblings: { umbrella: ["../umbrella"] } });
+  const dir = repo({ ".pointer-check.jsonc": config, "docs/live.md": live }, parent);
+  assert.deepEqual(check(dir).lines, [
+    'docs/live.md:1: `umbrella GLOSSARY.md` → "Ready order" names an old name of the glossary: its new term is "Packable order"',
+  ]);
+  const alone = repo({ ".pointer-check.jsonc": config, "docs/live.md": live });
+  assert.deepEqual(check(alone).lines, []);
+});

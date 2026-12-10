@@ -8,7 +8,7 @@ import { extensionOf, MARKDOWN_EXTENSIONS, markdownLines } from "./scan.mjs";
 // What follows a file pointer to make it a heading pointer.
 const HEADING_AFTER = /^\s*(→|->)\s*"([^"]+)"/;
 // The same with a word in place of the quoted text, emphasis or a quote mark that is not `"` ahead
-// of it: `GLOSSARY.md` → Ready frontier, `GLOSSARY.md` → **Pool**, `zone-move.md` → 4A.
+// of it: `GLOSSARY.md` → Ready frontier, `GLOSSARY.md` → **Software factory**, `zone-move.md` → 4A.
 const UNQUOTED_HEADING_AFTER = /^\s*(→|->)\s*[*_“”„‘'«]*([\p{L}\p{N}].*)/u;
 
 // The heading pointer that follows a file pointer's backticked span, `after` the text after the
@@ -48,8 +48,11 @@ export function headingTargetsIn(text) {
 // is one, as a reader takes it, unless that is the pointer's own file (a nested `CLAUDE.md` naming
 // `CLAUDE.md` means the root's). Skipped unless the file pointer itself resolves, which fails it
 // otherwise.
+// A glossary's index also holds its group files' headwords (repo.mjs `glossaryOf`). A pointer to
+// one that lands on nothing but names an old name on the glossary's Old name list sets its
+// `refusal` to name the new term.
 function headingPointer(filePointer, arrow, text, { repo, file }) {
-  return {
+  const pointer = {
     display: `\`${filePointer.display}\` ${arrow} "${text}"`,
     heading: true,
     resolve: () => {
@@ -63,11 +66,65 @@ function headingPointer(filePointer, arrow, text, { repo, file }) {
       const ranks = files
         .flatMap((markdown) => owner.headingTargets(markdown).map((target) => rankOf(target, key)))
         .filter((rank) => rank !== undefined);
-      if (ranks.length === 0) return 0;
+      if (ranks.length === 0) {
+        const renamed = files
+          .flatMap((markdown) => owner.glossaryOf(markdown)?.oldNames ?? [])
+          .find((row) => row.keys.includes(key));
+        if (renamed) pointer.refusal = `${pointer.display} names an old name of the glossary: its new term is "${renamed.new}"`;
+        return 0;
+      }
       const best = Math.min(...ranks);
       return ranks.filter((rank) => rank === best).length;
     },
   };
+  return pointer;
+}
+
+// A group file's headwords: each bold run that opens a paragraph, as { key, isHeading: false }. A
+// bold term inside a definition, which may wrap to open a line, mentions a term and is not one.
+export function headwordTargetsIn(text) {
+  const found = [];
+  let previous;
+  for (const { line, text: current } of markdownLines(text)) {
+    const opens = previous === undefined || previous.line !== line - 1 || /^\s*(#.*)?$/.test(previous.text);
+    const headword = opens ? /^\*\*(.+?)\*\*/.exec(current)?.[1] : undefined;
+    const key = headingKey(headword ?? "");
+    if (key) found.push({ key, isHeading: false });
+    previous = { line, text: current };
+  }
+  return found;
+}
+
+// An Old name list's rows, from the JSON text of each of its files: { new, keys }, the keys the
+// old name and, unless its row says `"plural": false`, its plural, as a pointer's text is compared.
+// A file that is not such a list gives no rows; the check that owns the list judges its form.
+export function oldNameRowsIn(texts) {
+  const rows = [];
+  for (const text of texts) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    for (const row of parsed) {
+      if (typeof row?.old !== "string" || typeof row.new !== "string") continue;
+      const keys = [headingKey(row.old)];
+      if (row.plural !== false) keys.push(headingKey(pluralOf(row.old)));
+      rows.push({ new: row.new, keys });
+    }
+  }
+  return rows;
+}
+
+// The regular plural of a name's last word: "es" after s, x, z, ch or sh, "ies" for a "y" after a
+// consonant, else "s". A copy of the Old name check's rule (umbrella `scripts/lib/plural.mjs`
+// `pluralOf`), so both read a row alike; that repo's code is not ours to import.
+function pluralOf(name) {
+  if (/(?:s|x|z|ch|sh)$/i.test(name)) return `${name}es`;
+  if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
+  return `${name}s`;
 }
 
 // A heading named without quotes fails wherever its file is, a sibling's that is not checked out

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
-import { headingTargetsIn } from "./headings.mjs";
+import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError, writeTree } from "./sibling-tree.mjs";
 import { extensionOf, IDENTIFIER, languageOf, readText, skipString } from "./scan.mjs";
 
@@ -95,6 +95,7 @@ export class Repo {
     this.topLevel = new Set(this.files.map((file) => file.split("/")[0]));
     this.siblings = new Map();
     this.headingTargetsByFile = new Map();
+    this.glossaries = new Map();
   }
 
   static readConfig(root) {
@@ -200,11 +201,39 @@ export class Repo {
     return [...files, ...dirs];
   }
 
+  // What a heading pointer lands on in a Markdown file; a glossary's index adds its headwords.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
-      this.headingTargetsByFile.set(file, headingTargetsIn(readText(join(this.root, file)) ?? ""));
+      const own = headingTargetsIn(readText(join(this.root, file)) ?? "");
+      this.headingTargetsByFile.set(file, [...own, ...(this.glossaryOf(file)?.headwords ?? [])]);
     }
     return this.headingTargetsByFile.get(file);
+  }
+
+  // The glossary a Markdown file is the index of. A file named `GLOSSARY.md` with a `glossary/`
+  // folder beside it is one, and a pointer to it names a term wherever its entry is: its targets
+  // are the headwords of each group file directly in that folder, and its Old name list's rows come
+  // from `glossary/old-names.json` and each `glossary/old-names/*.json`. Undefined when the file is
+  // no glossary's index, or that folder holds no group file.
+  glossaryOf(file) {
+    if (posix.basename(file) !== "GLOSSARY.md") return undefined;
+    if (!this.glossaries.has(file)) {
+      const folder = posix.join(posix.dirname(file), "glossary");
+      const directlyIn = (dir, path, extension) =>
+        path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes("/") && extensionOf(path) === extension;
+      const groups = this.files.filter((path) => directlyIn(folder, path, "md"));
+      const lists = this.files.filter(
+        (path) => path === `${folder}/old-names.json` || directlyIn(`${folder}/old-names`, path, "json"),
+      );
+      const read = (path) => readText(join(this.root, path)) ?? "";
+      this.glossaries.set(
+        file,
+        groups.length === 0
+          ? undefined
+          : { headwords: groups.flatMap((group) => headwordTargetsIn(read(group))), oldNames: oldNameRowsIn(lists.map(read)) },
+      );
+    }
+    return this.glossaries.get(file);
   }
 
   // An exact root-relative file or directory, or, for an extensionless module specifier, the file
