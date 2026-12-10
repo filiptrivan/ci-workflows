@@ -202,10 +202,16 @@ export class Repo {
   }
 
   // What a heading pointer lands on in a Markdown file; a glossary's index adds its headwords.
+  // An index's own targets are its group rows, and each ranks as a heading. So a group outranks a
+  // term of the same name, as the group's `###` heading did before the index became a table.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
       const own = headingTargetsIn(readText(join(this.root, file)) ?? "");
-      this.headingTargetsByFile.set(file, [...own, ...(this.glossaryOf(file)?.headwords ?? [])]);
+      const glossary = this.glossaryOf(file);
+      const targets = glossary
+        ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
+        : own;
+      this.headingTargetsByFile.set(file, targets);
     }
     return this.headingTargetsByFile.get(file);
   }
