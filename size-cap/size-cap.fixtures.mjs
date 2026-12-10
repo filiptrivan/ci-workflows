@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ADDED_LINE, STALE_LINE } from "./size-cap.mjs";
+import { ADDED_LINE, NOT_AN_ENTRY, STALE_LINE } from "./size-cap.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "size-cap.mjs");
 
@@ -20,7 +20,7 @@ export const git = (dir, ...args) =>
 /** Writes `files` into `dir` and stages them; a null content deletes its file. */
 export function stage(dir, files) {
   for (const [path, content] of Object.entries(files)) {
-    if (content === null) rmSync(join(dir, path));
+    if (content === null) rmSync(join(dir, path), { recursive: true });
     else {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeFileSync(join(dir, path), content);
@@ -46,6 +46,27 @@ export function commit(dir) {
   return before;
 }
 
+/**
+ * Merges two changes made on a repo whose HEAD holds `head`: `ours` committed on main, `theirs` on
+ * a branch from the same commit. Returns the repo, and git merge's exit code and output.
+ */
+export function merge(head, ours, theirs) {
+  const dir = repo(head);
+  git(dir, "switch", "-q", "-c", "theirs");
+  stage(dir, theirs);
+  commit(dir);
+  git(dir, "switch", "-q", "main");
+  stage(dir, ours);
+  commit(dir);
+  const merged = spawnSync("git", ["-c", "user.name=Size Cap", "-c", "user.email=size-cap@example.com", "merge", "--no-edit", "theirs"], { cwd: dir, encoding: "utf8" });
+  return { dir, status: merged.status, out: merged.stdout + merged.stderr };
+}
+
+/** The Over-cap list's entry of each of `paths`, an empty file in its folder. */
+export const entries = (...paths) => Object.fromEntries(paths.map((path) => [`.over-cap-list/${path}.entry`, ""]));
+/** The removal of the entry of each of `paths`, for `stage`. */
+export const unlisted = (...paths) => Object.fromEntries(paths.map((path) => [`.over-cap-list/${path}.entry`, null]));
+
 export function run(dir, ...args) {
   const result = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: "utf8" });
   return { status: result.status, out: result.stdout + result.stderr };
@@ -56,6 +77,7 @@ export const text = (bytes) => `${"x".repeat(79)}\n`.repeat(Math.ceil(bytes / 80
 
 export const LISTED = (path) => `size cap: ${path}: ${STALE_LINE}`;
 export const ADDED = (path) => `size cap: ${path}: ${ADDED_LINE}`;
+export const NOT_ENTRY = (path) => `size cap: ${path}: ${NOT_AN_ENTRY}`;
 /** Each refusal's first line, a size refusal's cut to `size cap: <path> is over`. */
 export const sizeLines = (out) =>
   out

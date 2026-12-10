@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 0f7b774..bc50de4 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -36,7 +36,7 @@ jobs:
+       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+         with:
+           node-version-file: .nvmrc
+-      - run: node --test size-cap/size-cap.test.mjs
++      - run: node --test size-cap/*.test.mjs
+ 
+   size-cap:
+     uses: ./.github/workflows/size-cap.yml

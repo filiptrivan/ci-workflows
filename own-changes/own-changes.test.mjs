@@ -97,7 +97,7 @@ test("the Size cap refuses a line that no parent's Over-cap list holds and the r
   const resolution = { ".over-cap-list": "listed.txt\nmine.txt\n", "mine.txt": OVER_CAP };
   const { status, out } = run(conflictedMerge(t, { base: LISTED, resolution }), SIZE_CAP);
   assert.equal(status, 1, out);
-  assert.match(out, /^size cap: mine\.txt: a line added/m);
+  assert.match(out, /^size cap: mine\.txt: an entry added/m);
 });
 
 /* ------------------------------------------------------------------------------- No new plans */
