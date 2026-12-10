@@ -5,12 +5,12 @@
 //   node --test size-cap/size-cap.list.test.mjs
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ADDED, commit, entries, git, LISTED, merge, NOT_ENTRY, repo, run, sizeLines, stage, text, unlisted } from "./size-cap.fixtures.mjs";
+import { ADDED, commit, entries, git, KEEP, LISTED, merge, NOT_ENTRY, repo, run, sizeLines, stage, text, UNKEPT, unlisted } from "./size-cap.fixtures.mjs";
 
 const OVER = text(40_000);
 
@@ -58,13 +58,32 @@ test("an entry the commit adds is refused, a rename's new path included, and the
   assert.equal(run(installing, "--base", commit(installing)).status, 0);
 });
 
-test("a list written again after a commit emptied it is compared with the last list, so it still only shrinks", () => {
-  const dir = repo({ ...entries("src/a.ts"), "src/a.ts": OVER }, unlisted("src/a.ts"));
+test("an emptied list keeps its folder, so an entry it removed and added again is refused", () => {
+  const dir = repo({ ...entries("src/a.ts"), "src/a.ts": OVER }, { ...unlisted("src/a.ts"), "src/a.ts": null });
+  commit(dir);
+  stage(dir, { ...entries("src/a.ts", "src/b.ts"), "src/a.ts": OVER, "src/b.ts": OVER });
+
+  assert.deepEqual(sizeLines(run(dir, "--staged").out), [ADDED("src/a.ts"), ADDED("src/b.ts")]);
+  assert.deepEqual(sizeLines(run(dir, "--base", commit(dir)).out), [ADDED("src/a.ts"), ADDED("src/b.ts")]);
+});
+
+test("a list written again after a commit deleted its folder is compared with the last list, so it still only shrinks", () => {
+  const dir = repo({ ...entries("src/a.ts"), "src/a.ts": OVER }, { ".over-cap-list": null });
   commit(dir);
   stage(dir, { ...entries("src/a.ts", "src/b.ts"), "src/b.ts": OVER });
 
   assert.deepEqual(sizeLines(run(dir, "--staged").out), [ADDED("src/b.ts")]);
   assert.deepEqual(sizeLines(run(dir, "--base", commit(dir)).out), [ADDED("src/b.ts")]);
+});
+
+test("a folder without its .gitkeep is refused when the commit touches the folder, and always in whole-tree mode", () => {
+  const dir = repo({ ...entries("src/a.ts", "src/b.ts"), "src/a.ts": OVER, "src/b.ts": OVER }, { [KEEP]: null });
+
+  assert.deepEqual(sizeLines(run(dir, "--staged").out), [UNKEPT]);
+  commit(dir);
+  stage(dir, { "README.md": "a repo, edited\n" });
+  assert.equal(run(dir, "--staged").status, 0, "a commit that leaves the folder alone");
+  assert.deepEqual(sizeLines(run(dir, "--base", commit(dir)).out), [UNKEPT]);
 });
 
 test("an entry the commit removes while its file stays over the cap is refused, though the commit leaves the file alone", () => {
@@ -85,6 +104,9 @@ test("a file in the list's folder whose name does not end in .entry is refused, 
   const dir = repo({ ...entries("src/a.ts"), "src/a.ts": OVER }, { ".over-cap-list/src/b.ts": "" });
 
   assert.deepEqual(sizeLines(run(dir, "--staged").out), [NOT_ENTRY(".over-cap-list/src/b.ts")]);
+  commit(dir);
+  stage(dir, { "README.md": "a repo, edited\n" });
+  assert.equal(run(dir, "--staged").status, 0, "a commit that leaves the stray alone");
   assert.deepEqual(sizeLines(run(dir, "--base", commit(dir)).out), [NOT_ENTRY(".over-cap-list/src/b.ts")]);
 });
 
@@ -106,7 +128,7 @@ test("the commit that moves a one-file list into entries adds no entry and passe
   assert.equal(run(dir, "--base", commit(dir)).status, 0);
 });
 
-test("two changes that each remove an entry, or each add one, merge with no conflict, where a one-file list conflicts", () => {
+test("two changes that each remove an entry, or each add one, merge with no conflict", () => {
   const head = { ...entries("src/a.ts", "src/b.ts", "src/c.ts"), "src/a.ts": OVER, "src/b.ts": OVER, "src/c.ts": OVER };
   const removes = merge(head, { ...unlisted("src/a.ts"), "src/a.ts": null }, { ...unlisted("src/b.ts"), "src/b.ts": null });
   assert.equal(removes.status, 0, removes.out);
@@ -115,11 +137,6 @@ test("two changes that each remove an entry, or each add one, merge with no conf
 
   const adds = merge(head, entries("src/d.ts"), entries("src/e.ts"));
   assert.equal(adds.status, 0, adds.out);
-
-  const oneFile = { ".over-cap-list": "src/a.ts\nsrc/b.ts\nsrc/c.ts\n", "src/a.ts": OVER, "src/b.ts": OVER, "src/c.ts": OVER };
-  const conflicted = merge(oneFile, { ".over-cap-list": "src/b.ts\nsrc/c.ts\n", "src/a.ts": null }, { ".over-cap-list": "src/a.ts\nsrc/c.ts\n", "src/b.ts": null });
-  assert.notEqual(conflicted.status, 0, "the reason the list is a folder");
-  assert.match(conflicted.out, /CONFLICT \(content\): Merge conflict in \.over-cap-list/);
 });
 
 test("--write-list writes an entry for each judged file over the cap in the staged tree, and the commit adding them passes", () => {
@@ -132,11 +149,21 @@ test("--write-list writes an entry for each judged file over the cap in the stag
   const wrote = run(dir, "--write-list");
 
   assert.deepEqual(wrote, { status: 0, out: "size cap: wrote .over-cap-list/, 3 files over the cap\n" });
-  const listed = readdirSync(join(dir, ".over-cap-list"), { recursive: true }).filter((name) => name.endsWith(".entry")).sort();
-  assert.deepEqual(listed, ["docs/z.md.entry", "src/a.ts.entry", "src/b.ts.entry"]);
+  const listed = readdirSync(join(dir, ".over-cap-list"), { recursive: true }).filter((name) => !statSync(join(dir, ".over-cap-list", name)).isDirectory());
+  assert.deepEqual(listed.sort(), [".gitkeep", "docs/z.md.entry", "src/a.ts.entry", "src/b.ts.entry"]);
   git(dir, "add", "-A", ".over-cap-list");
   assert.equal(run(dir, "--staged").status, 0);
   assert.equal(run(dir, "--base", commit(dir)).status, 0);
+});
+
+test("--write-list with no file over the cap still writes the list, so a later entry counts as added", () => {
+  const dir = repo({ "src/small.ts": text(100) });
+
+  assert.deepEqual(run(dir, "--write-list"), { status: 0, out: "size cap: wrote .over-cap-list/, 0 files over the cap\n" });
+  git(dir, "add", "-A", ".over-cap-list");
+  commit(dir);
+  stage(dir, { ...entries("src/big.ts"), "src/big.ts": OVER });
+  assert.deepEqual(sizeLines(run(dir, "--staged").out), [ADDED("src/big.ts")]);
 });
 
 test("a repo's first commit is judged like any other", () => {

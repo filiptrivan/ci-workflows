@@ -100,6 +100,19 @@ test("the Size cap refuses a line that no parent's Over-cap list holds and the r
   assert.match(out, /^size cap: mine\.txt: an entry added/m);
 });
 
+const KEPT = { ".over-cap-list/.gitkeep": "", ".over-cap-list/listed.txt.entry": "", "listed.txt": OVER_CAP };
+
+test("the Size cap counts no entry as added that origin's Over-cap list folder holds, and refuses one the resolution adds", (t) => {
+  const theirs = { ".over-cap-list/big.txt.entry": "", "big.txt": OVER_CAP };
+  assert.equal(run(conflictedMerge(t, { base: KEPT, theirs }), SIZE_CAP).status, 0);
+
+  const resolution = { ".over-cap-list/mine.txt.entry": "", "mine.txt": OVER_CAP };
+  const { status, out } = run(conflictedMerge(t, { base: KEPT, theirs, resolution }), SIZE_CAP);
+  assert.equal(status, 1, out);
+  assert.match(out, /^size cap: mine\.txt: an entry added/m);
+  assert.doesNotMatch(out, /big\.txt/);
+});
+
 /* ------------------------------------------------------------------------------- No new plans */
 
 const PLANNED = { ".plans-list": "old-plan\n", "docs/plans/old-plan.md": "old\n" };
