@@ -3,7 +3,6 @@
 // against a code file's code, with its comments and strings blanked (repo.mjs).
 
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 
 const SNAPSHOT_HEADER = /^(>\s*)?Snapshot as of \d{4}-\d{2}-\d{2}\b/;
 
@@ -298,7 +297,7 @@ function sizeCapGuides(text) {
 
 export function prose(repo, file) {
   const extension = extensionOf(file);
-  const text = readText(join(repo.root, file));
+  const text = repo.read(file);
   if (text === undefined) return [];
   if (SNAPSHOT_HEADER.test(text.slice(0, text.indexOf("\n") === -1 ? undefined : text.indexOf("\n")))) return [];
   if (MARKDOWN_EXTENSIONS.has(extension)) return markdownLines(text).map((line) => ({ ...line, kind: "markdown" }));
