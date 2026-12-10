@@ -67,8 +67,8 @@ function checkRepo(repo, only) {
 // A path the repo's ignore rules match names a file that is untracked on purpose (a local secrets
 // file, build output), so it is not a pointer that went stale. The rules are tracked, which keeps
 // this the same in CI as on a laptop where the file happens to exist. It removes each such failure
-// from `failures`. A failure's `ignorable` is `{ owner, path }`: the Repo (a checkout or a
-// tree-mode Repo) and the path a pointer's `located()` gives.
+// from `failures`. A failure's `ignorable` is what a pointer's `located()` gives: `{ owner, path }`.
+// The owner is a Repo, in a checkout or in tree mode.
 //
 // git refuses a path that runs through a symlink ("beyond a symbolic link", pnpm's node_modules)
 // and fails the whole batch with it, so each path is asked about only up to its first symlinked

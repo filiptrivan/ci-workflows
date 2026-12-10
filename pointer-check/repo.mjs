@@ -1,15 +1,15 @@
-// One checkout, or one commit of a clone (tree mode, tree.mjs): its files, its settings, its
-// siblings, and the indexes a pointer resolves against (paths, headings, the names code declares
-// and uses, ADR numbers), each built on first use. Every read of a file's contents goes through
-// the Repo, so a tree-mode Repo answers as a checkout of its commit does.
+// One checkout, or one commit of a clone (tree mode, tree.mjs). It holds the repo's files, its
+// settings and its siblings. It also holds the indexes a pointer resolves against: paths, headings,
+// the names code declares and uses, and ADR numbers. Each index is built on first use. Every read
+// of a file's contents goes through the Repo, so a tree-mode Repo answers as a checkout does.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
+import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError, writeTree } from "./sibling-tree.mjs";
 import { Tree } from "./tree.mjs";
-import { extensionOf, IDENTIFIER, languageOf, readText, skipString } from "./scan.mjs";
+import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
 export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].flatMap((extension) => [
@@ -65,22 +65,21 @@ function words(text) {
     .filter((word) => word.length >= 3 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
 }
 
-const CONFIG = ".pointer-check.jsonc";
-
 // One checkout, or one commit of a clone, and what a pointer resolves against in it.
 export class Repo {
   // `siblingTrees`, by sibling name, the tree each named sibling is read at (sibling-tree.mjs).
-  // `at`, in tree mode only (Repo.at): `{ tree, siblings }`.
+  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
   constructor(root, siblingsBeside = root, siblingTrees = new Map(), at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
     this.siblingTrees = siblingTrees;
-    this.tree = at?.tree;
-    this.treeSiblings = at?.siblings;
+    // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
+    this.source = at?.tree ?? new Checkout(root);
+    this.siblingRefs = at?.siblingRefs;
     // The scratch directories that hold its siblings' trees. The caller removes them.
     this.scratchDirs = [];
-    this.config = Repo.parseConfig(this.tree ? this.tree.config(CONFIG) : readText(join(root, CONFIG)));
-    const { files, links } = this.tree ? this.tree.list() : Repo.listFiles(root);
+    this.config = Repo.parseConfig(this.source.config());
+    const { files, links } = this.source.list();
     const linked = linkedFiles(files, links);
     // `scanned` are real files; `files` adds the paths that reach a file through a symlinked
     // directory, which resolve but are never scanned twice.
@@ -113,7 +112,7 @@ export class Repo {
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
   // sibling it does not name is absent. A commit a clone does not hold throws a SiblingTreeError.
   static at(clone, ref, { siblings = new Map() } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref), siblings });
+    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref), siblingRefs: siblings });
   }
 
   static parseConfig(text) {
@@ -128,31 +127,6 @@ export class Repo {
     };
   }
 
-  // Tracked plus untracked-and-unignored, so a file written this session can be pointed at before
-  // it is staged; minus anything deleted from the working tree. The real files, and each symlink
-  // with its target.
-  static listFiles(root) {
-    const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    });
-    const listed = [...new Set(out.split("\0").filter(Boolean))];
-    const files = [];
-    const links = [];
-    for (const file of listed) {
-      let stat;
-      try {
-        stat = lstatSync(join(root, file));
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink()) links.push([file, readlinkSync(join(root, file))]);
-      else if (stat.isFile()) files.push(file);
-    }
-    return { files, links };
-  }
-
   // The text of the file at `path`, as scan.mjs `readText` reads one.
   read(path) {
     return this.readAll([path])[0];
@@ -160,43 +134,31 @@ export class Repo {
 
   // The text of each file of `paths`. In tree mode it reads them in a few batches of one process.
   readAll(paths) {
-    if (this.tree) return this.tree.readAll(paths.map((path) => this.realPaths.get(path) ?? path));
-    return paths.map((path) => readText(join(this.root, path)));
+    return this.source.readAll(paths.map((path) => this.realPaths.get(path) ?? path));
   }
 
   // Whether `path` is a symlink: true or false, or, in a checkout, undefined when nothing is there.
   isSymlink(path) {
-    if (this.tree) return this.tree.isSymlink(path);
-    try {
-      return lstatSync(join(this.root, path)).isSymbolicLink();
-    } catch {
-      return undefined;
-    }
+    return this.source.isSymlink(path);
   }
 
-  // Which paths of `candidates` the repo's ignore rules match. A checkout asks git, which reads
-  // them there; a tree-mode Repo reads the `.gitignore` files its tree holds (gitignore.mjs).
+  // Which paths of `candidates` the repo's ignore rules match. A checkout asks git; a tree-mode
+  // Repo reads the `.gitignore` files its tree holds (gitignore.mjs).
   ignored(candidates) {
-    if (this.tree) return this.tree.ignored(candidates);
-    const run = spawnSync("git", ["check-ignore", "--no-index", "--stdin", "-z"], {
-      cwd: this.root,
-      input: `${candidates.join("\0")}\0`,
-      encoding: "utf8",
-    });
-    return new Set(run.stdout.split("\0").filter(Boolean));
+    return this.source.ignored(candidates);
   }
 
   // Stops the batch process of this tree-mode Repo and of its siblings.
   close() {
-    this.tree?.close();
+    this.source.close();
     for (const sibling of this.siblings.values()) sibling?.close();
   }
 
   sibling(name) {
     if (!Object.hasOwn(this.config.siblings, name)) return undefined;
-    if (this.treeSiblings) {
+    if (this.siblingRefs) {
       if (!this.siblings.has(name)) {
-        const given = this.treeSiblings.get(name);
+        const given = this.siblingRefs.get(name);
         this.siblings.set(name, given ? Repo.at(given.clone, given.ref) : null);
       }
       return this.siblings.get(name);

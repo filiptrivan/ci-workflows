@@ -1,8 +1,9 @@
 // A repo read at a commit of its clone, with no checkout: the tree mode of a Repo (repo.mjs). A
 // caller checks pointers against origin's base branch of each repo, never a working tree.
 //
-// `git ls-tree` lists the files, with each entry's mode. File contents come from one
-// `git cat-file --batch` process, which starts on the first read (blob-worker.mjs). The tree mode
+// `git ls-tree` lists the files, with each entry's mode and size. One `git show` at construction
+// reads the config and each symlink's target. Every other file's contents come from one
+// `git cat-file --batch` process. It starts on the first read (blob-worker.mjs). The tree mode
 // writes no scratch directory.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -11,22 +12,23 @@ import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_thread
 import { gitignoreMatcher } from "./gitignore.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
 
+export const CONFIG = ".pointer-check.jsonc";
 const SYMLINK = "120000";
 const BATCH_SIZE = 500;
 // A request waits at most this long for its answer; a slower one is a git that hangs.
 const WAIT_MS = 120_000;
 
 export class Tree {
-  // `ref`, a commit, a ref such as `origin/main`, or a tree. One the clone lacks throws a SiblingTreeError.
+  // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a SiblingTreeError.
   constructor(clone, ref) {
     this.clone = clone;
     const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8" });
     if (found.status !== 0) throw new SiblingTreeError(`${clone} holds no commit or tree ${ref}`);
-    this.tree = found.stdout.trim();
-    // By path: the blob of each file, and of each symlink, whose blob is its target.
+    this.oid = found.stdout.trim();
+    // By path, `{ oid, size }`: each file, and each symlink, whose blob is its target.
     this.blobs = new Map();
-    this.links = new Map();
-    const out = execFileSync("git", ["ls-tree", "-r", "-z", "--full-tree", this.tree], {
+    const links = new Map();
+    const out = execFileSync("git", ["ls-tree", "-r", "-l", "-z", "--full-tree", this.oid], {
       cwd: clone,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
@@ -34,36 +36,37 @@ export class Tree {
     for (const entry of out.split("\0")) {
       const tab = entry.indexOf("\t");
       if (tab === -1) continue;
-      const [mode, type, oid] = entry.slice(0, tab).split(" ");
-      const path = entry.slice(tab + 1);
+      const [mode, type, oid, size] = entry.slice(0, tab).split(/ +/);
       // A submodule (type commit) is no file of this repo, as a checkout's empty directory is not.
       if (type !== "blob") continue;
-      (mode === SYMLINK ? this.links : this.blobs).set(path, oid);
+      (mode === SYMLINK ? links : this.blobs).set(entry.slice(tab + 1), { oid, size: Number(size) });
     }
+    const config = this.blobs.get(CONFIG);
+    const small = this.show([...links.values(), ...(config ? [config] : [])]);
+    this.links = new Map([...links.keys()].map((link, i) => [link, small[i]]));
+    this.configText = config ? small.at(-1) : undefined;
   }
 
   // The real files, and each symlink with its target, as Repo.listFiles gives a checkout's.
   list() {
-    const links = [...this.links.keys()];
-    const targets = this.readOids(links.map((link) => this.links.get(link)));
-    return { files: [...this.blobs.keys()], links: links.map((link, i) => [link, targets[i] ?? ""]) };
+    return { files: [...this.blobs.keys()], links: [...this.links] };
   }
 
-  // The text of the config file, read with no batch process, or undefined when the tree has none.
-  config(path) {
-    const oid = this.blobs.get(path);
-    return oid === undefined ? undefined : execFileSync("git", ["cat-file", "blob", oid], { cwd: this.clone, encoding: "utf8" });
+  config() {
+    return this.configText;
   }
 
   isSymlink(path) {
     return this.links.has(path);
   }
 
-  // The text of each file of `paths`, as scan.mjs `readText` reads one: undefined for a path the
-  // tree does not hold as a file, a binary file, or one over 8 MiB.
+  // The text of each file of `paths`, as scan.mjs `readText` reads one. It is undefined for a path
+  // the tree does not hold as a file, a binary file, or one over 8 MiB.
   readAll(paths) {
-    const oids = paths.map((path) => this.blobs.get(path));
-    const texts = this.readOids(oids.filter(Boolean));
+    const oids = paths.map((path) => this.blobs.get(path)?.oid);
+    const texts = [];
+    const wanted = oids.filter(Boolean);
+    for (let i = 0; i < wanted.length; i += BATCH_SIZE) texts.push(...this.request(wanted.slice(i, i + BATCH_SIZE)));
     let next = 0;
     return oids.map((oid) => (oid === undefined ? undefined : (texts[next++] ?? undefined)));
   }
@@ -73,21 +76,26 @@ export class Tree {
     if (!this.matcher) {
       const paths = [...this.blobs.keys()].filter((path) => posix.basename(path) === ".gitignore");
       const texts = this.readAll(paths);
-      this.matcher = gitignoreMatcher(
-        paths.map((path, i) => ({ dir: posix.dirname(path) === "." ? "" : posix.dirname(path), text: texts[i] ?? "" })),
-      );
+      this.matcher = gitignoreMatcher(paths.map((path, i) => ({ path, text: texts[i] ?? "" })));
     }
     return new Set(candidates.filter(this.matcher));
   }
 
-  readOids(oids) {
+  // The text of each blob of `blobs` (each `{ oid, size }`), from one `git show`. It prints the
+  // blobs back to back, so each one's size from `ls-tree -l` splits them.
+  // A long list goes in a few calls, to stay under the command line's limit.
+  show(blobs) {
     const texts = [];
-    for (let i = 0; i < oids.length; i += BATCH_SIZE) texts.push(...this.request(oids.slice(i, i + BATCH_SIZE)));
+    for (let i = 0; i < blobs.length; i += BATCH_SIZE) {
+      const chunk = blobs.slice(i, i + BATCH_SIZE);
+      const out = execFileSync("git", ["show", ...chunk.map(({ oid }) => oid)], { cwd: this.clone, maxBuffer: 256 * 1024 * 1024 });
+      let at = 0;
+      for (const { size } of chunk) texts.push(out.subarray(at, (at += size)).toString("utf8"));
+    }
     return texts;
   }
 
   request(oids) {
-    if (oids.length === 0) return [];
     if (!this.worker) {
       const { port1, port2 } = new MessageChannel();
       this.port = port1;

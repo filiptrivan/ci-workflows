@@ -1,16 +1,19 @@
-// The ignore rules a tree's own `.gitignore` files hold, matched as git matches them, for a repo
-// read at a commit with no checkout (tree.mjs): there `git check-ignore` has no working tree to read
-// the rules from. A checkout asks git itself (repo.mjs).
+// The ignore rules of a tree's own `.gitignore` files, matched as git matches them. A tree-mode
+// Repo (tree.mjs) needs them: `git check-ignore` reads rules only from a working tree. A checkout
+// asks git itself (repo.mjs).
 //
-// It covers what a `.gitignore` line may say: a comment, `!` negation, a trailing `/` for a
+// It covers each form a `.gitignore` line may take: a comment, `!` negation, a trailing `/` for a
 // directory only, a pattern anchored by a `/` in it, `*`, `?`, `[...]` and `**`. It leaves out
 // `.git/info/exclude` and `core.excludesFile`: they are one clone's, and no commit holds them.
 
-// `files`, each `{ dir, text }`: a `.gitignore` file's directory ("" for the root) and its text.
-// Returns whether a path is ignored; a path ending in `/` names a directory.
+// `files`, each `{ path, text }`: a `.gitignore` file's path and its text. Returns whether a path
+// is ignored; a path ending in `/` names a directory.
 export function gitignoreMatcher(files) {
   const rules = files
-    .map(({ dir, text }) => ({ dir, patterns: text.split("\n").map(patternOf).filter(Boolean) }))
+    .map(({ path, text }) => ({
+      dir: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
+      patterns: text.split("\n").map(patternOf).filter(Boolean),
+    }))
     .sort((a, b) => b.dir.split("/").length - a.dir.split("/").length || (a.dir < b.dir ? -1 : 1));
   return (path) => {
     const isDir = path.endsWith("/");

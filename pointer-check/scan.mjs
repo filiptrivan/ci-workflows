@@ -42,9 +42,12 @@ export function languageOf(path) {
   return LANGUAGE_OF.get(/^Dockerfile(\.|$)/.test(base) ? "sh" : extensionOf(path).toLowerCase());
 }
 
+// A larger file, as a binary one, is no text the check reads. tree.mjs reads a blob by the same rule.
+export const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+
 export function readText(path) {
   try {
-    if (statSync(path).size > 8 * 1024 * 1024) return undefined;
+    if (statSync(path).size > MAX_TEXT_BYTES) return undefined;
     const text = readFileSync(path, "utf8");
     return text.includes("\0") ? undefined : text;
   } catch {

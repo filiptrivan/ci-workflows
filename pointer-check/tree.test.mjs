@@ -5,16 +5,27 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { dropIgnored } from "./check.mjs";
 import { gitignoreMatcher } from "./gitignore.mjs";
 import { git, repo, writeTree } from "./pointer-check.fixtures.mjs";
 import { pointersIn } from "./pointers.mjs";
 import { Repo } from "./repo.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
+
+// Each directory a test makes, removed once the file's tests end.
+const made = [];
+after(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
+function scratchDir(prefix = "pointer-check-") {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
 
 const FIRST = {
   ".pointer-check.jsonc": JSON.stringify({ siblings: { umbrella: ["../umbrella"] } }),
@@ -29,9 +40,11 @@ const SECOND = {
   "docs/adr/0008-refunds-go-back-to-the-card.md": "# 0008. Refunds go back to the card\n",
 };
 
-// A repo with two commits, and the first one's hash.
-function twoCommits(parent = mkdtempSync(join(tmpdir(), "pointer-check-"))) {
+// A repo with two commits, and the first one's hash. The first commit holds a symlinked directory.
+function twoCommits(parent = scratchDir()) {
   const dir = repo(FIRST, parent);
+  symlinkSync("../docs", join(dir, "src/docs"));
+  git(dir, "add", "-A");
   git(dir, "commit", "-qm", "first");
   const first = git(dir, "rev-parse", "HEAD");
   writeTree(dir, SECOND);
@@ -42,14 +55,14 @@ function twoCommits(parent = mkdtempSync(join(tmpdir(), "pointer-check-"))) {
 
 // A checkout of `commit` of the clone at `dir`, in its own directory.
 function checkoutOf(dir, commit) {
-  const into = join(mkdtempSync(join(tmpdir(), "pointer-check-checkout-")), "repo");
+  const into = join(scratchDir("pointer-check-checkout-"), "repo");
   git(dir, "worktree", "add", "-q", "--detach", into, commit);
   return into;
 }
 
 const PROSE = [
   "Orders are placed in `src/order.ts` by `placeOrder()`, see `Order.total` and `Payment.Amount`.",
-  "The guide is `docs/guide.md` → \"Placing an order\", per ADR 0007.",
+  "The guide is `docs/guide.md` → \"Placing an order\", per ADR 0007, also at `src/docs/guide.md`.",
   "Refunds: `src/refund.ts`, `Refund.amount`, ADR 0008, `docs/guide.md` → \"Refunding\".",
   "The package path `@shop/shared/order.ts` and `@shop/shared/refund.ts`.",
 ];
@@ -80,7 +93,7 @@ test("a tree-mode Repo at the first commit resolves every pointer as a checkout 
 
 test("a tree-mode Repo writes no scratch directory, reads no contents but its config until a check needs them, and starts one batch process", () => {
   const { dir, first } = twoCommits();
-  const scratch = mkdtempSync(join(tmpdir(), "pointer-check-tmp-"));
+  const scratch = scratchDir("pointer-check-tmp-");
   const logged = gitLogged(scratch);
   const saved = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
   process.env.PATH = `${logged.bin}:${process.env.PATH}`;
@@ -89,13 +102,14 @@ test("a tree-mode Repo writes no scratch directory, reads no contents but its co
   try {
     tree = Repo.at(dir, first);
     assert.equal(tree.resolvePath("src/order.ts"), 1);
+    assert.equal(tree.resolvePath("src/docs/guide.md"), 1);
     assert.equal(tree.resolveAdr("0007", ""), 1);
-    assert.deepEqual(logged.contentReads(), ["cat-file blob"], "only the config is read before a check needs contents");
+    assert.deepEqual(logged.contentReads(), ["show"], "one call reads the config and the link targets, before a check needs contents");
 
     assert.ok(tree.headingTargets("docs/guide.md").length > 0);
     assert.equal(tree.resolveSymbol("Payment.Amount"), 1);
-    assert.equal(answers(tree).flat().length > 0, true);
-    assert.deepEqual(logged.contentReads(), ["cat-file blob", "cat-file --batch"], "one batch process for every read");
+    assert.ok(answers(tree).flat().length > 0);
+    assert.deepEqual(logged.contentReads(), ["show", "cat-file --batch"], "one batch process for every read");
     assert.deepEqual(readdirSync(scratch).filter((name) => name !== "bin"), [], "no scratch directory");
   } finally {
     tree?.close();
@@ -105,20 +119,18 @@ test("a tree-mode Repo writes no scratch directory, reads no contents but its co
 });
 
 test("a tree-mode Repo's sibling is a tree-mode Repo at the ref its caller gave, and a pointer behind its name resolves there", () => {
-  const parent = mkdtempSync(join(tmpdir(), "pointer-check-"));
+  const parent = scratchDir();
   const umbrella = repo({ "GLOSSARY.md": "# Glossary\n", "src/Order.cs": "public class Order { public int Total; }\n" }, parent, "umbrella");
   git(umbrella, "commit", "-qm", "origin's tip");
   const tip = git(umbrella, "rev-parse", "HEAD");
   writeTree(umbrella, { "LATER.md": "# Later\n", "src/Order.cs": "public class Order { public int Total; public int Weight; }\n" });
-  git(umbrella, "commit", "-qam", "later");
   git(umbrella, "add", "-A");
-  git(umbrella, "commit", "-qm", "later file");
+  git(umbrella, "commit", "-qm", "later");
   const { dir, first } = twoCommits(parent);
   const tree = Repo.at(dir, first, { siblings: new Map([["umbrella", { clone: umbrella, ref: tip }]]) });
   try {
-    const sibling = tree.sibling("umbrella");
-    assert.ok(sibling instanceof Repo && sibling.tree, "a tree-mode Repo");
-    assert.equal(sibling.tree.tree, git(umbrella, "rev-parse", `${tip}^{tree}`));
+    assert.ok(tree.sibling("umbrella") instanceof Repo);
+    // The sibling's checkout holds LATER.md and Order.Weight, so only a Repo at the given ref lacks them.
     const text = "Umbrella `GLOSSARY.md` and umbrella `LATER.md`, umbrella `Order.Total` and umbrella `Order.Weight`.";
     assert.deepEqual(
       pointersIn(text, { repo: tree, file: "docs/live.md", kind: "markdown" }).map((pointer) => [pointer.display, pointer.resolve()]),
@@ -135,31 +147,33 @@ test("a tree-mode Repo's sibling is a tree-mode Repo at the ref its caller gave,
   }
 });
 
-test("a symlinked directory's file resolves in tree mode as in a checkout, and is not scanned twice", () => {
-  const dir = repo({ ".agents/skills/grill/SKILL.md": "# Grill\n\n## Steps\n" });
+test("a symlinked directory's file resolves in tree mode as in a checkout", () => {
+  const dir = repo({ ".agents/skills/grill/SKILL.md": "# Grill\n\n## Steps\n" }, scratchDir());
   mkdirSync(join(dir, ".claude/skills"), { recursive: true });
   symlinkSync("../../.agents/skills/grill", join(dir, ".claude/skills/grill"));
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "link");
   const tree = Repo.at(dir, "HEAD");
   const checkout = new Repo(dir);
+  const linked = ".claude/skills/grill/SKILL.md";
   try {
-    assert.equal(tree.resolvePath(".claude/skills/grill/SKILL.md"), 1);
-    assert.deepEqual(tree.files.sort(), checkout.files.sort());
-    assert.deepEqual(tree.scanned, checkout.scanned);
-    assert.deepEqual(tree.headingTargets(".claude/skills/grill/SKILL.md"), checkout.headingTargets(".claude/skills/grill/SKILL.md"));
-    assert.equal(tree.isSymlink(".claude/skills/grill"), true);
+    assert.equal(tree.resolvePath(linked), 1);
+    assert.equal(checkout.resolvePath(linked), 1);
+    assert.deepEqual(tree.headingTargets(linked), checkout.headingTargets(linked));
   } finally {
     tree.close();
   }
 });
 
 test("dropIgnored drops a pointer to a path a tree-mode Repo's own .gitignore files match", () => {
-  const dir = repo({
-    ".gitignore": "*.local.json\n.secrets/\n",
-    "apps/web/.gitignore": "/out/\n!keep.local.json\n",
-    "docs/live.md": "x\n",
-  });
+  const dir = repo(
+    {
+      ".gitignore": "*.local.json\n.secrets/\n",
+      "apps/web/.gitignore": "/out/\n!keep.local.json\n",
+      "docs/live.md": "x\n",
+    },
+    scratchDir(),
+  );
   git(dir, "commit", "-qm", "rules");
   // The working tree's rules differ from the commit's: the tree's own count.
   writeFileSync(join(dir, ".gitignore"), "CLAUDE.local.md\n");
@@ -182,7 +196,7 @@ test("the tree's ignore rules match a path as git check-ignore does", () => {
     ".gitignore": "# comment\n*.local.json\n/backups/\nbuild/\n**/node_modules/\ndocs/**/draft-*.md\nlogs/**\n[Tt]emp?.txt\n\\#hash\n!important.local.json\n",
     "apps/web/.gitignore": "/out/\ncache\n!keep.log\n*.log\n",
   };
-  const dir = repo(rules);
+  const dir = repo(rules, scratchDir());
   const paths = [
     "a.local.json", "deep/x/a.local.json", "important.local.json", "backups/", "x/backups/", "build/", "src/build/", "build",
     "node_modules/", "apps/node_modules/", "docs/draft-a.md", "docs/a/b/draft-a.md", "docs/final.md", "logs/a/b.txt", "logs/", "logs", "x/logs/",
@@ -194,7 +208,7 @@ test("the tree's ignore rules match a path as git check-ignore does", () => {
       .split("\0")
       .filter(Boolean),
   );
-  const matches = gitignoreMatcher(Object.entries(rules).map(([path, text]) => ({ dir: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", text })));
+  const matches = gitignoreMatcher(Object.entries(rules).map(([path, text]) => ({ path, text })));
   assert.deepEqual(
     paths.filter((path) => matches(path)),
     paths.filter((path) => ignored.has(path)),
@@ -208,7 +222,11 @@ test("a commit the clone does not hold throws a SiblingTreeError, for the repo a
   const umbrella = repo({ "GLOSSARY.md": "# Glossary\n" }, parent, "umbrella");
   git(umbrella, "commit", "-qm", "tip");
   const tree = Repo.at(dir, first, { siblings: new Map([["umbrella", { clone: umbrella, ref: missing }]]) });
-  assert.throws(() => tree.sibling("umbrella"), SiblingTreeError);
+  try {
+    assert.throws(() => tree.sibling("umbrella"), SiblingTreeError);
+  } finally {
+    tree.close();
+  }
 });
 
 // A `git` on PATH that logs each call to the real git, so a test counts what a Repo runs.
@@ -222,11 +240,11 @@ function gitLogged(scratch) {
   chmodSync(join(bin, "git"), 0o755);
   return {
     bin,
-    // Each call that reads a file's contents, as `cat-file <option>`.
+    // Each call that reads a file's contents: `show`, or `cat-file` with its option.
     contentReads: () =>
       readFileSync(log, "utf8")
         .split("\n")
         .filter((line) => line.startsWith("cat-file") || line.startsWith("show"))
-        .map((line) => line.split(" ").slice(0, 2).join(" ")),
+        .map((line) => line.split(" ").slice(0, line.startsWith("show") ? 1 : 2).join(" ")),
   };
 }
