@@ -30,6 +30,22 @@ export const DECLARATION = new RegExp(
   `\\b(?:${TYPE_KEYWORD}|enum|type|namespace|module|function\\*?|def|const|let|var)\\s+(${IDENTIFIER})|^\\s*(${IDENTIFIER})\\??\\s*:\\s*\\{`,
   "gm",
 );
+// Each name the code of `text`, the contents of a file named `file`, declares, as DECLARATION reads
+// one in the names index (Repo `names`): comments and strings are blanked first. Each is
+// `{ name, line, indent }`: its line (1-based), and the count of blanks that open that line. Empty
+// for a file whose language has no names.
+export function declarationsIn(file, text) {
+  const language = languageOf(file);
+  if (!language?.names) return [];
+  const { code } = language.scan(text);
+  return [...code.matchAll(DECLARATION)].map((match) => {
+    const name = match[1] ?? match[2];
+    const at = match.index + match[0].lastIndexOf(name);
+    const lineStart = code.lastIndexOf("\n", at - 1) + 1;
+    return { name, line: code.slice(0, lineStart).split("\n").length, indent: /^[ \t]*/.exec(code.slice(lineStart))[0].length };
+  });
+}
+
 // A C# partial type: a source generator may add members in a part no tracked file holds.
 const PARTIAL = new RegExp(`\\bpartial\\s+${TYPE_KEYWORD}\\s+(${IDENTIFIER})`, "g");
 const MAX_HERITAGE_DEPTH = 5;
@@ -68,7 +84,7 @@ function words(text) {
 // One checkout, or one commit of a clone, and what a pointer resolves against in it.
 export class Repo {
   // `siblingTrees`, by sibling name, the tree each named sibling is read at (sibling-tree.mjs).
-  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
+  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs, timeout }`.
   constructor(root, siblingsBeside = root, siblingTrees = new Map(), at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
@@ -76,6 +92,7 @@ export class Repo {
     // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
+    this.timeout = at?.timeout;
     this.config = Repo.parseConfig(this.source.config());
     const { files, links } = this.source.list();
     const linked = linkedFiles(files, links);
@@ -109,9 +126,10 @@ export class Repo {
   // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
   // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
-  // `label`: see the Tree constructor (tree.mjs).
-  static at(clone, ref, { siblings = new Map(), label } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, label), siblingRefs: siblings });
+  // `label`: see the Tree constructor (tree.mjs). `timeout`: each git call's time limit in ms, for
+  // this repo and its siblings (tree.mjs `Tree`).
+  static at(clone, ref, { siblings = new Map(), label, timeout } = {}) {
+    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, { label, timeout }), siblingRefs: siblings, timeout });
   }
 
   static parseConfig(text) {
@@ -158,7 +176,7 @@ export class Repo {
     if (this.siblingRefs) {
       if (!this.siblings.has(name)) {
         const given = this.siblingRefs.get(name);
-        this.siblings.set(name, given ? Repo.at(given.clone, given.ref) : null);
+        this.siblings.set(name, given ? Repo.at(given.clone, given.ref, { timeout: this.timeout }) : null);
       }
       return this.siblings.get(name);
     }

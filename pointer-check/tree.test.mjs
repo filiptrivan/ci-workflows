@@ -9,11 +9,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { dropIgnored } from "./check.mjs";
+import { dropIgnored, failureMessage, resolvedPointers } from "./check.mjs";
 import { gitignoreMatcher } from "./gitignore.mjs";
 import { git, repo, writeTree } from "./pointer-check.fixtures.mjs";
 import { pointersIn } from "./pointers.mjs";
-import { Repo } from "./repo.mjs";
+import { declarationsIn, Repo } from "./repo.mjs";
+import { proseOf } from "./scan.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
 import { MissingRefError } from "./tree.mjs";
 
@@ -244,15 +245,22 @@ test("a label opens the message of each error a Tree throws, a commit it lacks a
   }
 });
 
-// A `git` on PATH that logs each call to the real git, so a test counts what a Repo runs.
-function gitLogged(scratch) {
+// A `git` on PATH that runs the shell line `line` and then the real git, so a test sees or stops
+// what a Repo runs. `$@` holds git's arguments.
+function gitWrapped(scratch, line) {
   const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const bin = join(scratch, "bin");
-  const log = join(bin, "calls.log");
   mkdirSync(bin);
-  writeFileSync(log, "");
-  writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`);
+  writeFileSync(join(bin, "git"), `#!/bin/sh\n${line}\nexec '${real}' "$@"\n`);
   chmodSync(join(bin, "git"), 0o755);
+  return bin;
+}
+
+// A `git` on PATH that logs each call to the real git, so a test counts what a Repo runs.
+function gitLogged(scratch) {
+  const log = join(scratch, "bin", "calls.log");
+  const bin = gitWrapped(scratch, `printf '%s\\n' "$*" >> '${log}'`);
+  writeFileSync(log, "");
   return {
     bin,
     // Each call that reads a file's contents: `show`, or `cat-file` with its option.
@@ -263,3 +271,79 @@ function gitLogged(scratch) {
         .map((line) => line.split(" ").slice(0, line.startsWith("show") ? 1 : 2).join(" ")),
   };
 }
+
+// A `git` on PATH that hangs on the subcommand `hung` and runs the real git for any other.
+const gitHanging = (scratch, hung) => gitWrapped(scratch, `[ "$1" = '${hung}' ] && exec sleep 30`);
+
+// The time limit a test gives: far above a real git's few ms, far below the hung git's 30 s.
+const LIMIT_MS = 1000;
+
+// `act` with a git on PATH that hangs on `hung`: it throws an error whose code is ETIMEDOUT, at the limit.
+function throwsAtLimit(hung, act) {
+  const saved = process.env.PATH;
+  process.env.PATH = `${gitHanging(scratchDir("pointer-check-hung-"), hung)}:${saved}`;
+  const started = Date.now();
+  try {
+    assert.throws(act, { code: "ETIMEDOUT" });
+  } finally {
+    process.env.PATH = saved;
+  }
+  assert.ok(Date.now() - started < 10_000, "the call ends at its limit, not when git ends");
+}
+
+for (const [hung, read] of [
+  ["rev-parse", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS })],
+  ["ls-tree", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS })],
+  // The config's read at construction.
+  ["show", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS })],
+  ["cat-file", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS }).read("src/order.ts")],
+]) {
+  test(`a git ${hung} past the caller's time limit throws an error whose code is ETIMEDOUT`, () => {
+    const { dir, first } = twoCommits();
+    throwsAtLimit(hung, () => read(dir, first));
+  });
+}
+
+test("a tree-mode Repo's sibling gets the time limit its caller gave", () => {
+  const { dir, first, parent } = twoCommits();
+  const umbrella = repo({ "GLOSSARY.md": "# Glossary\n" }, parent, "umbrella");
+  git(umbrella, "commit", "-qm", "tip");
+  const tree = Repo.at(dir, first, { siblings: new Map([["umbrella", { clone: umbrella, ref: "HEAD" }]]), timeout: LIMIT_MS });
+  try {
+    throwsAtLimit("rev-parse", () => tree.sibling("umbrella"));
+  } finally {
+    tree.close();
+  }
+});
+
+test("resolvedPointers reads a text that is no file of the repo, as proseOf reads it, and skips a fenced block", () => {
+  const { dir } = twoCommits();
+  const tree = Repo.at(dir, "HEAD");
+  const body = ["It reads `src/order.ts` and `src/gone.ts`.", "", "```sh", "cat src/fenced.ts `src/fenced.ts`", "```", "See ADR 0007."].join("\n");
+  try {
+    const resolved = resolvedPointers(tree, "ISSUE.md", proseOf("ISSUE.md", body));
+    assert.deepEqual(
+      resolved.map(({ line, pointer, targets }) => [line, pointer.display, targets]),
+      [
+        [1, "src/order.ts", 1],
+        [1, "src/gone.ts", 0],
+        [6, "ADR 0007", 1],
+      ],
+    );
+    assert.match(failureMessage(resolved[1].pointer, 0), /`src\/gone.ts`/);
+  } finally {
+    tree.close();
+  }
+});
+
+test("declarationsIn gives each declaration of a file's code with its line and indent, and none from a comment or string", () => {
+  const text = ["// function inComment() {}", "export function placeOrder() {", '  const label = "const inString = 1";', "  let total = 0;", "}", "export const LIMIT = 5;"].join("\n");
+
+  assert.deepEqual(declarationsIn("src/order.ts", text), [
+    { name: "placeOrder", line: 2, indent: 0 },
+    { name: "label", line: 3, indent: 2 },
+    { name: "total", line: 4, indent: 2 },
+    { name: "LIMIT", line: 6, indent: 0 },
+  ]);
+  assert.deepEqual(declarationsIn("docs/guide.md", text), []);
+});
