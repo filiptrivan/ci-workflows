@@ -33,6 +33,9 @@ export const capOf = (value) => (narrows(value) ? Number(value) : CAP_BYTES);
 
 const bytes = (cap) => `${grouped(cap)} bytes`;
 
+/** The file at `path` on each of `bases` (size-cap.mjs readings) that holds it. */
+export const onBases = (bases, path) => bases.flatMap((base) => (base.files.has(path) ? [base.files.get(path)] : []));
+
 const isAttributesFile = (path) => path === ".gitattributes" || path.endsWith("/.gitattributes");
 
 // The attributes that take a file out of the cap's judging (size-cap.mjs `readTree`).
@@ -70,8 +73,9 @@ function namesOf(pattern) {
   for (const part of pattern.replace(/^\//, "").split(/[*?[\]]+/)) {
     const literal = part.replace(/^\/+|\/+$/g, "");
     const last = literal.slice(literal.lastIndexOf("/") + 1);
-    // A short word (`dist`, `src`) or a bare extension (`.json`) is in nearly every script, so it
-    // names nothing; `.generated.cs` still names a kind of file.
+    // A word under 6 characters (`dist`, `output`'s `out`) or a bare extension (`.json`) is in nearly
+    // every script, so it names nothing. A name with a dot names a file from 4 characters on
+    // (`a.ts`), and `.generated.cs` still names a kind of file.
     const named = (name) => (name.length >= 6 || name.includes(".")) && !/^\.[^.]*$/.test(name) && name.length >= 4;
     if (named(literal)) names.add(literal);
     if (last.includes(".") && named(last)) names.add(last);
@@ -114,7 +118,7 @@ const widenedRule = {
   breaks: (reading, { bases }) => {
     const breaks = new Map();
     for (const file of reading.files.values()) {
-      const caps = bases.flatMap((base) => (base.files.has(file.path) ? [base.files.get(file.path).cap] : []));
+      const caps = onBases(bases, file.path).map((before) => before.cap);
       if (caps.length > 0 && file.cap > Math.max(...caps)) breaks.set(`${file.path}: its cap`, bytes(file.cap));
     }
     return breaks;
@@ -143,6 +147,6 @@ const badMarkRule = {
  * widened cap's line gives the widest cap the merge-bases give the file.
  */
 export function markRules(bases) {
-  const baseCap = (path) => Math.max(...bases.flatMap((base) => (base.files.has(path) ? [base.files.get(path).cap] : [])));
+  const baseCap = (path) => Math.max(...onBases(bases, path).map((before) => before.cap));
   return [exemptionRule, { ...widenedRule, onBase: (id) => bytes(baseCap(id.slice(0, -": its cap".length))) }, badMarkRule];
 }

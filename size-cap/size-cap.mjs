@@ -6,9 +6,7 @@
 //   - A file over the cap on the merge-base passes, also when it grows. A file that crosses the cap is
 //     refused, with its size on the merge-base. A file fixed and then grown back over the cap is
 //     refused, since the merge-base has it under the cap.
-//   - A new exemption mark is a break of its own (marks.mjs): a `linguist-generated`,
-//     `linguist-vendored`, `-diff` or `binary` line no script of the repo names, a `size-cap=` mark
-//     that widens a cap, and a `size-cap` mark that narrows nothing.
+//   - A new exemption mark is a break of its own: which marks, and when one is new, marks.mjs.
 //
 // No list of breaks lives in a repo: the merge-base holds the known ones.
 //
@@ -42,7 +40,7 @@ import { fileURLToPath } from "node:url";
 
 import { judgeTrees } from "../ratchet/ratchet.mjs";
 import { attributesOf, blobsOf, CannotRun, changeAndBases, filesOf, textAt } from "../ratchet/trees.mjs";
-import { CAP_BYTES, CAP_MARK, capOf, markRules } from "./marks.mjs";
+import { CAP_BYTES, CAP_MARK, capOf, markRules, onBases } from "./marks.mjs";
 import { grouped, RECIPES, sizeFix, sizeOf } from "./size-refusal.mjs";
 
 // Plain JSON, never JSONC: a caller's test harness copies this file and its relative imports only,
@@ -111,19 +109,18 @@ function guidesAt(tree) {
  * when the change narrows its cap and leaves it no bigger than a merge-base holds it.
  */
 function overCapRule(change, bases, guides) {
-  const onBases = (path) => bases.flatMap((base) => (base.files.has(path) ? [base.files.get(path)] : []));
   return {
     name: "size cap",
     kind: "exact",
     breaks: (reading) => new Map([...reading.over.values()].map((file) => [file.path, sizeOf(file)])),
     fix: (path) => sizeFix(change.over.get(path), guides),
     onBase: (path) => {
-      const [file] = onBases(path);
+      const [file] = onBases(bases, path);
       return file ? `${grouped(file.bytes)} bytes` : "no such file";
     },
     tightens: (path) => {
       const file = change.over.get(path);
-      return onBases(path).some((before) => file.cap < before.cap && file.bytes <= before.bytes);
+      return onBases(bases, path).some((before) => file.cap < before.cap && file.bytes <= before.bytes);
     },
   };
 }

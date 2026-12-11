@@ -2,16 +2,9 @@
 // gives its breaks, and the module judges a change against its merge-base. No list of breaks lives in a
 // repo: the merge-base holds the known breaks.
 //
-// This file builds the exact kind of rule. An exact rule gives the breaks of a tree, as a Map from each
-// break's id to its value (a file's size, a mark's line). The module reads them on the merge-base and on
-// the change. A new break is an id that only the change has, and the module refuses it. A break the
-// merge-base holds passes, also when its value grows. A fixed break that comes back is new, since the
-// merge-base no longer holds it. Where the change has more than one merge-base (a merge commit's
-// parents), a break that any of them holds is known.
-//
-// The breaks of a rule grow only in the commit that tightens the rule. A rule says which new break its
-// tightening brings (`tightens`), and the module admits only that one. So no hand edit moves a Ratchet
-// back, and nothing absorbs a new break.
+// This file builds the exact kind of rule: one that gives the breaks of a tree (`judgeTrees`). The
+// measured kind, judged against a stored reading, is not built yet. The breaks of a rule grow only in
+// the commit that tightens the rule (`judge`'s `tightens`), so no hand edit moves a Ratchet back.
 //
 // The git reads of the merge-base and the change: trees.mjs. A rule's own reads: its own folder
 // (size-cap/size-cap.mjs, the first rule).

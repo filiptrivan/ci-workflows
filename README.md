@@ -245,8 +245,8 @@ the **Ratchet module** (`ratchet/`): the known breaks are read from the change's
 list of breaks lives in a repo. A file already over the cap on the merge-base passes, also when it
 grows. What is judged and each mode: the header of `size-cap/size-cap.mjs`; the marks:
 `size-cap/marks.mjs`. A file a script writes is exempt by a `linguist-generated` mark in the repo's
-`.gitattributes`, and a new exemption line (`linguist-generated`, `linguist-vendored`, `-diff`,
-`binary`, or a macro that sets one) passes only when a script of the repo names the file. A
+`.gitattributes`, and a new exemption line passes only when a script of the repo names the file
+(`size-cap/marks.mjs`). A
 `size-cap=<bytes>` mark there narrows a file's cap below 20,000 bytes, and a mark that widens a cap is
 refused. The refusals name no repo's files; a repo's `.size-cap.json` can add, for each kind of file,
 a line naming that repo's own guide.
