@@ -32,10 +32,9 @@
 // `"failFileAndNamePointers": true`. CI in every repo runs the main branch of these workflows at
 // once, so a default here would fail each repo before its own fixes are pushed.
 
-import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
 import { MODULE_SUFFIXES } from "./repo.mjs";
-import { IDENTIFIER, readText, SPAN } from "./scan.mjs";
+import { IDENTIFIER, SPAN } from "./scan.mjs";
 
 const NAME_SPAN = new RegExp(`^(${IDENTIFIER})(?:\\(\\))?$`);
 const NAME = new RegExp(IDENTIFIER, "g");
@@ -178,10 +177,11 @@ const PACKAGES = new WeakMap();
 function packages(owner) {
   if (!PACKAGES.has(owner)) {
     const found = [];
-    for (const file of owner.files) {
-      if (!/(?:^|\/)package\.json$/.test(file) || file.includes("node_modules/")) continue;
+    const files = owner.files.filter((file) => /(?:^|\/)package\.json$/.test(file) && !file.includes("node_modules/"));
+    const texts = owner.readAll(files);
+    for (const [at, file] of files.entries()) {
       try {
-        const manifest = JSON.parse(readFileSync(join(owner.root, file), "utf8"));
+        const manifest = JSON.parse(texts[at]);
         if (typeof manifest.name === "string") {
           found.push({ name: manifest.name, dir: posix.dirname(file), exports: manifest.exports });
         }
@@ -271,7 +271,7 @@ function factsOf(owner, path, { languageOf, declaration }) {
   const cache = FACTS.get(owner);
   if (!cache.has(path)) {
     const language = languageOf(path);
-    const text = language?.names ? readText(join(owner.root, path)) : undefined;
+    const text = language?.names ? owner.read(path) : undefined;
     cache.set(path, text === undefined ? undefined : parse(language.scan(text), declaration, SCRIPT_FILE.test(path)));
   }
   return cache.get(path);
