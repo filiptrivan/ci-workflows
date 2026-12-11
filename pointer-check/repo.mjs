@@ -30,6 +30,22 @@ export const DECLARATION = new RegExp(
   `\\b(?:${TYPE_KEYWORD}|enum|type|namespace|module|function\\*?|def|const|let|var)\\s+(${IDENTIFIER})|^\\s*(${IDENTIFIER})\\??\\s*:\\s*\\{`,
   "gm",
 );
+// Each name the code of `text`, the contents of a file named `file`, declares, as DECLARATION reads
+// one in the names index (Repo `names`): comments and strings are blanked first. Each is
+// `{ name, line, indent }`: its line (1-based), and the count of blanks that open that line. Empty
+// for a file whose language has no names.
+export function declarationsIn(file, text) {
+  const language = languageOf(file);
+  if (!language?.names) return [];
+  const { code } = language.scan(text);
+  return [...code.matchAll(DECLARATION)].map((match) => {
+    const name = match[1] ?? match[2];
+    const at = match.index + match[0].lastIndexOf(name);
+    const lineStart = code.lastIndexOf("\n", at - 1) + 1;
+    return { name, line: code.slice(0, lineStart).split("\n").length, indent: /^[ \t]*/.exec(code.slice(lineStart))[0].length };
+  });
+}
+
 // A C# partial type: a source generator may add members in a part no tracked file holds.
 const PARTIAL = new RegExp(`\\bpartial\\s+${TYPE_KEYWORD}\\s+(${IDENTIFIER})`, "g");
 const MAX_HERITAGE_DEPTH = 5;

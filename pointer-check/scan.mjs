@@ -298,10 +298,17 @@ function sizeCapGuides(text) {
     });
 }
 
+// The prose lines of the file `file` of `repo`, each `{ line, text, kind }` (proseOf).
 export function prose(repo, file) {
-  const extension = extensionOf(file);
   const text = repo.read(file);
-  if (text === undefined) return [];
+  return text === undefined ? [] : proseOf(file, text);
+}
+
+// The prose lines of `text`, read as the contents of a file named `file`: a Markdown file's lines
+// outside fenced blocks, or a code file's comment lines. Each is `{ line, text, kind }`, `kind`
+// "markdown" or "comment". A caller may check text that is no file of the repo, as an issue body.
+export function proseOf(file, text) {
+  const extension = extensionOf(file);
   if (SNAPSHOT_HEADER.test(text.slice(0, text.indexOf("\n") === -1 ? undefined : text.indexOf("\n")))) return [];
   if (MARKDOWN_EXTENSIONS.has(extension)) return markdownLines(text).map((line) => ({ ...line, kind: "markdown" }));
   if (file === SIZE_CAP_SETTINGS) return sizeCapGuides(text);
