@@ -1,0 +1,93 @@
+// The stored readings of the Ratchet module (spec pacms-workspace#4728, ticket pacms-workspace#4733):
+// what the measured kind of rule judges a change against. A reading is what one run of a Base branch
+// commit measured. The Merge queue writes one after each landing (the umbrella's
+// scripts/merge-queue/readings.mjs), and no session writes one: the store's folder belongs to the
+// queue's account, and every other account may only read it.
+//
+// The store holds one file for each repo and commit, `<store>/<repo>/<commit>.json`. A newer reading
+// of the same commit replaces the file, so the file is always the newest reading of its commit:
+//
+//   { repo, commit, measuredAt, source,
+//     tests:  { "<test id>": seconds },   a node test's id is `<file> > <full name>`, a .NET test's its
+//                                         fully qualified name
+//     files:  { "<test file>": seconds }, where the run gave a time for each file only
+//     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
+//     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
+//
+// A measured rule reads the reading of the change's merge-base, or the nearest older one on the Base
+// branch (`baseReading`), and `judgeReading` judges the change's run against it.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { judge } from "./ratchet.mjs";
+import { git } from "./trees.mjs";
+
+/** The store on the Factory box, in the Merge queue's own folder; RATCHET_READINGS_DIR names another. */
+export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? "/var/lib/merge-queue/readings";
+
+/** The file of the reading of `commit` of `repo` in `store`. */
+export const readingPath = (store, repo, commit) => join(store, repo, `${commit}.json`);
+
+/** How many Base branch commits a read walks back from the merge-base before it gives up. */
+export const WALK_LIMIT = 1000;
+
+const short = (commit) => commit.slice(0, 12);
+
+/** The reading in `path`, or null when there is none. A file that is no reading throws. */
+function readingAt(path) {
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  const reading = JSON.parse(text);
+  if (!reading || typeof reading.commit !== "string") throw new Error(`${path} is no reading: it names no commit`);
+  return reading;
+}
+
+/**
+ * The newest stored reading of `repo` at the first of `commits` that has one: `commits` is the
+ * merge-base, then the older Base branch commits, newest first. `{ reading, commit, line }`, `line`
+ * saying which commit's reading it read, or that it read none (`reading` and `commit` null then).
+ */
+export function storedReading(store, repo, commits) {
+  for (const [back, commit] of commits.entries()) {
+    const reading = readingAt(readingPath(store, repo, commit));
+    if (!reading) continue;
+    const where = back === 0 ? "the merge-base" : `${back} commit${back === 1 ? "" : "s"} before the merge-base ${short(commits[0])}`;
+    return { reading, commit, line: `read the ${repo} reading of ${short(commit)} (${where}), measured ${reading.measuredAt} by ${reading.source}` };
+  }
+  const where = commits.length ? `${short(commits[0])} or the ${commits.length - 1} commits before it` : "no merge-base";
+  return { reading: null, commit: null, line: `read no ${repo} reading: the store ${store} holds none for ${where}` };
+}
+
+/**
+ * The stored reading of `repo` for the merge-base `mergeBase` of the git repo in the cwd: its own, or
+ * the nearest older one on its first-parent line, at most WALK_LIMIT commits back (storedReading's).
+ */
+export function baseReading(repo, mergeBase, { store = READINGS_DIR, limit = WALK_LIMIT } = {}) {
+  const commits = git(["rev-list", "--first-parent", "-n", String(limit), mergeBase]).toString("utf8").split("\n").filter(Boolean);
+  return storedReading(store, repo, commits);
+}
+
+/**
+ * The judgment of the measured `rule` on the run `run` of a change, against `stored`
+ * (storedReading's): `{ pass, lines, refused, admitted }`, as ratchet.mjs `judge` gives it, with the
+ * line saying which reading it read first.
+ *
+ * - `rule`: `{ name, kind: "measured", breaks(run, reading), fix(id, value), onBase(id, reading) }`.
+ *   `breaks` gives the Map of the run's new breaks, from id to value: which are new is the rule's
+ *   own measure (a test over its budget now and under half of it in the reading). `onBase` gives
+ *   what the reading holds at the id, in words.
+ * - With no reading, the rule passes and says it read none.
+ */
+export function judgeReading(rule, { stored, run }) {
+  if (rule.kind !== "measured") throw new Error(`${rule.name}: judgeReading judges the measured kind only, not ${rule.kind}`);
+  const said = `${rule.name}: ${stored.line}.`;
+  if (!stored.reading) return { pass: true, lines: [`${said} It passes.\n`], refused: [], admitted: [] };
+  const judged = judge({ ...rule, onBase: (id) => `${rule.onBase(id, stored.reading)} in the reading of ${short(stored.commit)}` }, { bases: [], change: rule.breaks(run, stored.reading) });
+  return { ...judged, lines: [`${said}\n`, ...judged.lines] };
+}
