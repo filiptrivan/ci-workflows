@@ -80,13 +80,7 @@ test("baseReading walks the merge-base's first-parent line in git, so a reading 
   store(readings, "spiderly", first, { tests: { a: 1 } });
   store(readings, "spiderly", side, { tests: { a: 2 } });
 
-  const cwd = process.cwd();
-  process.chdir(repo);
-  try {
-    assert.equal(baseReading("spiderly", merge, { store: readings }).commit, first);
-  } finally {
-    process.chdir(cwd);
-  }
+  assert.equal(baseReading("spiderly", merge, { store: readings, cwd: repo }).commit, first);
 });
 
 test("a measured rule refuses only the run's new breaks, and each line names the reading's value and commit", (t) => {

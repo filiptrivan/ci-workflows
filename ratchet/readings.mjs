@@ -17,11 +17,12 @@
 // A measured rule reads the reading of the change's merge-base, or the nearest older one on the Base
 // branch (`baseReading`), and `judgeReading` judges the change's run against it.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { judge } from "./ratchet.mjs";
-import { git } from "./trees.mjs";
+import { CannotRun } from "./trees.mjs";
 
 /** The store on the Factory box, in the Merge queue's own folder; RATCHET_READINGS_DIR names another. */
 export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? "/var/lib/merge-queue/readings";
@@ -65,12 +66,14 @@ export function storedReading(store, repo, commits) {
 }
 
 /**
- * The stored reading of `repo` for the merge-base `mergeBase` of the git repo in the cwd: its own, or
+ * The stored reading of `repo` for the merge-base `mergeBase` of the git repo at `cwd`: its own, or
  * the nearest older one on its first-parent line, at most WALK_LIMIT commits back (storedReading's).
+ * It throws CannotRun when git cannot list the commits.
  */
-export function baseReading(repo, mergeBase, { store = READINGS_DIR, limit = WALK_LIMIT } = {}) {
-  const commits = git(["rev-list", "--first-parent", "-n", String(limit), mergeBase]).toString("utf8").split("\n").filter(Boolean);
-  return storedReading(store, repo, commits);
+export function baseReading(repo, mergeBase, { store = READINGS_DIR, limit = WALK_LIMIT, cwd = process.cwd() } = {}) {
+  const run = spawnSync("git", ["rev-list", "--first-parent", "-n", String(limit), mergeBase], { cwd, encoding: "utf8" });
+  if (run.status !== 0) throw new CannotRun(`git rev-list ${mergeBase}: ${run.stderr.trim()}`);
+  return storedReading(store, repo, run.stdout.split("\n").filter(Boolean));
 }
 
 /**
