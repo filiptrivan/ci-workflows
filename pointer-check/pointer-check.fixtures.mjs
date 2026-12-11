@@ -37,7 +37,7 @@ export function check(dir, ...args) {
   return checkWithTmp(undefined, dir, ...args);
 }
 
-// A run of the CLI whose scratch directories go under `tmp`, so a test can see what it leaves.
+// A run of the CLI whose temporary files go under `tmp`, so a test can see what it leaves.
 export function checkWithTmp(tmp, dir, ...args) {
   const env = tmp ? { ...process.env, TMPDIR: tmp } : process.env;
   const run = spawnSync("node", [CLI, ...args], { cwd: dir, encoding: "utf8", env });
