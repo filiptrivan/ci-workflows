@@ -29,6 +29,18 @@
       "command": "node --test size-cap/*.test.mjs"
     },
     {
+      "name": "no new plans tests",
+      "fast": false,
+      "command": "node --test no-new-plans/*.test.mjs",
+      "ci": ["no new plans tests"]
+    },
+    {
+      "name": "own changes tests",
+      "fast": false,
+      "command": "node --test own-changes/*.test.mjs",
+      "ci": ["own changes tests"]
+    },
+    {
       "name": "no task lists tests",
       "fast": false,
       "command": "node --test no-task-lists/*.test.mjs"

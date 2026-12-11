@@ -292,12 +292,13 @@ Its tests: `node --test consumer-types/consumer-types.test.mjs`.
 
 ## No new plans
 
-Fails a commit, or CI, when a file under `docs/plans/` is not on its repo's `.plans-list`, or when the
-list gained a line. Each mode and the list's rules: the header of `no-new-plans/no-new-plans.mjs`.
+Fails a commit, or CI, when the change brings a new plan under `docs/plans/`. It is a rule of the
+**Ratchet module** (`ratchet/`): the known plans are read from the change's merge-base, so no list of
+plans lives in a repo. Each mode and what a plan is: the header of `no-new-plans/no-new-plans.mjs`.
 
 ```bash
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the commit's files, as a pre-commit hook does
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # every plan, the list against main's
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the index against HEAD, as a pre-commit hook does
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # HEAD against its merge-base with main
 ```
 
 Add the caller, a job in a workflow that runs on push and pull request; it passes the pull request's

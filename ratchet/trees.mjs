@@ -89,6 +89,15 @@ export function filesOf(tree) {
 }
 
 /**
+ * The path of each file of `tree` under `folder`, a path from the repo's root that ends in `/`, read
+ * from the root whatever folder the check runs in. A conflicted path of the index is named once.
+ */
+export function pathsUnder(tree, folder) {
+  const args = tree.ref === null ? ["ls-files", "-z", "--full-name", "--", `:(top)${folder}`] : ["ls-tree", "-r", "-z", "--full-tree", "--name-only", tree.ref, "--", folder];
+  return [...new Set(nulSeparated(git(args)))];
+}
+
+/**
  * The `attributes` of each of `paths`, read from the `.gitattributes` files of `tree` (a path need
  * not be in it): a Map from each path to `{ <attribute>: <value> }`, a value "set", "unset",
  * "unspecified" or the text after `=`.
