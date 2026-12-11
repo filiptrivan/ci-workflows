@@ -7,8 +7,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ADDED_LINE, STALE_LINE } from "./size-cap.mjs";
-
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "size-cap.mjs");
 
 export const git = (dir, ...args) =>
@@ -54,11 +52,9 @@ export function run(dir, ...args) {
 /** `bytes` bytes of text, in lines. */
 export const text = (bytes) => `${"x".repeat(79)}\n`.repeat(Math.ceil(bytes / 80)).slice(0, bytes);
 
-export const LISTED = (path) => `size cap: ${path}: ${STALE_LINE}`;
-export const ADDED = (path) => `size cap: ${path}: ${ADDED_LINE}`;
 /** Each refusal's first line, a size refusal's cut to `size cap: <path> is over`. */
 export const sizeLines = (out) =>
   out
     .split("\n")
-    .filter((line) => /^size cap: \S+(?:: | is )/.test(line))
-    .map((line) => line.replace(/ is [\d,]+ bytes.*/, " is over"));
+    .filter((line) => /^size cap: .* is .*; on the merge-base: /.test(line))
+    .map((line) => line.replace(/ is [\d,]+ bytes = .*/, " is over"));
