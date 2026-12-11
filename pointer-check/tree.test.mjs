@@ -248,3 +248,47 @@ function gitLogged(scratch) {
         .map((line) => line.split(" ").slice(0, line.startsWith("show") ? 1 : 2).join(" ")),
   };
 }
+
+// A `git` on PATH that hangs on the subcommand `hung` and runs the real git for any other.
+function gitHanging(scratch, hung) {
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const bin = join(scratch, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "git"), `#!/bin/sh\n[ "$1" = '${hung}' ] && exec sleep 30\nexec '${real}' "$@"\n`);
+  chmodSync(join(bin, "git"), 0o755);
+  return bin;
+}
+
+// The time limit a test gives: far above a real git's few ms, far below the hung git's 30 s.
+const LIMIT_MS = 1000;
+
+for (const [hung, read] of [
+  ["rev-parse", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS })],
+  ["ls-tree", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS })],
+  ["cat-file", (dir, first) => Repo.at(dir, first, { timeout: LIMIT_MS }).read("src/order.ts")],
+]) {
+  test(`a git ${hung} past the caller's time limit throws an error whose code is ETIMEDOUT`, () => {
+    const { dir, first } = twoCommits();
+    const saved = process.env.PATH;
+    process.env.PATH = `${gitHanging(scratchDir("pointer-check-hung-"), hung)}:${saved}`;
+    const started = Date.now();
+    try {
+      assert.throws(() => read(dir, first), { code: "ETIMEDOUT" });
+    } finally {
+      process.env.PATH = saved;
+    }
+    assert.ok(Date.now() - started < 10_000, "the call ends at its limit, not when git ends");
+  });
+}
+
+test("a tree-mode Repo's sibling gets the time limit its caller gave", () => {
+  const { dir, first, parent } = twoCommits();
+  const umbrella = repo({ "GLOSSARY.md": "# Glossary\n" }, parent, "umbrella");
+  git(umbrella, "commit", "-qm", "tip");
+  const tree = Repo.at(dir, first, { siblings: new Map([["umbrella", { clone: umbrella, ref: "HEAD" }]]), timeout: LIMIT_MS });
+  try {
+    assert.equal(tree.sibling("umbrella").source.timeout, LIMIT_MS);
+  } finally {
+    tree.close();
+  }
+});

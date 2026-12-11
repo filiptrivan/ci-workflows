@@ -15,14 +15,17 @@ import { SiblingTreeError } from "./sibling-tree.mjs";
 export const CONFIG = ".pointer-check.jsonc";
 const SYMLINK = "120000";
 const BATCH_SIZE = 500;
-// A request waits at most this long for its answer; a slower one is a git that hangs.
-const WAIT_MS = 120_000;
+// Each git call's time limit when the caller gives none; a slower one is a git that hangs.
+const TIMEOUT_MS = 120_000;
 
 export class Tree {
   // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a SiblingTreeError.
-  constructor(clone, ref) {
+  // `timeout`: each git call's time limit in ms. A call past it throws, its error's code "ETIMEDOUT".
+  constructor(clone, ref, { timeout = TIMEOUT_MS } = {}) {
     this.clone = clone;
-    const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8" });
+    this.timeout = timeout;
+    const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8", timeout });
+    if (found.error) throw found.error;
     if (found.status !== 0) throw new SiblingTreeError(`${clone} holds no commit or tree ${ref}`);
     this.oid = found.stdout.trim();
     // By path, `{ oid, size }`: each file, and each symlink, whose blob is its target.
@@ -32,6 +35,7 @@ export class Tree {
       cwd: clone,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
+      timeout,
     });
     for (const entry of out.split("\0")) {
       const tab = entry.indexOf("\t");
@@ -88,7 +92,7 @@ export class Tree {
     const texts = [];
     for (let i = 0; i < blobs.length; i += BATCH_SIZE) {
       const chunk = blobs.slice(i, i + BATCH_SIZE);
-      const out = execFileSync("git", ["show", ...chunk.map(({ oid }) => oid)], { cwd: this.clone, maxBuffer: 256 * 1024 * 1024 });
+      const out = execFileSync("git", ["show", ...chunk.map(({ oid }) => oid)], { cwd: this.clone, maxBuffer: 256 * 1024 * 1024, timeout: this.timeout });
       let at = 0;
       for (const { size } of chunk) texts.push(out.subarray(at, (at += size)).toString("utf8"));
     }
@@ -109,8 +113,10 @@ export class Tree {
     }
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage({ oids });
-    if (Atomics.wait(this.signal, 0, 0, WAIT_MS) === "timed-out") {
-      throw new SiblingTreeError(`git cat-file gave no answer in ${WAIT_MS / 1000} s in ${this.clone}`);
+    if (Atomics.wait(this.signal, 0, 0, this.timeout) === "timed-out") {
+      // A late answer would be out of step with the next request, so the process stops.
+      this.close();
+      throw Object.assign(new SiblingTreeError(`git cat-file gave no answer in ${this.timeout / 1000} s in ${this.clone}`), { code: "ETIMEDOUT" });
     }
     const message = receiveMessageOnPort(this.port)?.message;
     if (!message || message.error) throw new SiblingTreeError(message?.error ?? `git cat-file gave no answer in ${this.clone}`);
