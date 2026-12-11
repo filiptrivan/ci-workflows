@@ -167,19 +167,30 @@ test("a sibling tree that cannot be read stops the check with exit 2, never a pa
   }
 });
 
-test("a sibling tree is written into a scratch directory that the run removes, and a tree git cannot write exits 2 and leaves none", () => {
+test("a sibling tree is read with no scratch directory, and a blob the clone lacks exits 2 and leaves none", () => {
   const { paCms, merged, storefront } = changeInTwoRepos();
   const tmp = mkdtempSync(join(tmpdir(), "pointer-check-tmp-"));
 
   const read = checkWithTmp(tmp, storefront, "--sibling-tree", `pa-cms=${merged}`);
   assert.equal(read.status, 0, read.stdout + read.stderr);
-  assert.deepEqual(readdirSync(tmp), [], "a green run leaves no scratch directory");
+  assert.deepEqual(readdirSync(tmp), [], "a green run writes no scratch directory");
 
-  // The tree is there, but a blob it holds is gone, so git cannot write the files.
+  // The tree is there, but a blob it holds is gone, so git cannot read the file.
   const blob = git(paCms, "rev-parse", `${merged}:Backend/Product.cs`);
   rmSync(join(paCms, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
   const broken = checkWithTmp(tmp, storefront, "--sibling-tree", `pa-cms=${merged}`);
   assert.equal(broken.status, 2, broken.stdout + broken.stderr);
-  assert.ok(broken.stderr.includes(`--sibling-tree pa-cms=${merged}: git could not write the tree`), broken.stderr);
-  assert.deepEqual(readdirSync(tmp), [], "a run that git stops leaves no scratch directory");
+  assert.ok(broken.stderr.includes(`--sibling-tree pa-cms=${merged}: git could not read`), broken.stderr);
+  assert.deepEqual(readdirSync(tmp), [], "a run that git stops writes no scratch directory");
+});
+
+test("with no --siblings-beside, a relative link into the sibling resolves in the sibling tree, and fails when that tree lacks its file", () => {
+  const { merged, storefront } = changeInTwoRepos();
+  writeTree(storefront, { "README.md": "See [the product](../pa-cms/Backend/Product.cs) and [a gone file](../pa-cms/Backend/Gone.cs).\n" });
+  git(storefront, "add", "README.md");
+
+  const read = check(storefront, "--sibling-tree", `pa-cms=${merged}`);
+
+  assert.equal(read.status, 1, read.stdout + read.stderr);
+  assert.deepEqual(read.lines, ["README.md:1: `../pa-cms/Backend/Gone.cs` resolves to nothing"]);
 });

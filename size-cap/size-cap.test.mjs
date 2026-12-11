@@ -4,14 +4,15 @@
 // size-refusal.mjs export, and copies none of them.
 //
 //   node --test size-cap/size-cap.test.mjs
+//
+// The Over-cap list's own tests: size-cap.list.test.mjs.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ADDED, commit, git, LISTED, repo, run, sizeLines, stage, text } from "./size-cap.fixtures.mjs";
+import { commit, git, repo, run, sizeLines, stage, text } from "./size-cap.fixtures.mjs";
 import { BAD_MARK, SETTINGS_SHAPE } from "./size-cap.mjs";
 import { FOOTER, RECIPES, SPLIT } from "./size-refusal.mjs";
 
@@ -227,91 +228,6 @@ test("a file git treats as binary is skipped: a NUL in its first 8,000 bytes, or
   assert.equal(run(dir).out.match(/^size cap: \S+ is/gm).join("\n"), "size cap: late-nul.txt is");
 });
 
-/* --------------------------------------------------------------------- the Over-cap list */
-
-test("a listed file over the cap passes, as the commit grows it or marks it generated, the list's lines CRLF or not", () => {
-  const head = { ".over-cap-list": "src/orders.ts\r\nsrc/api.ts\n", "src/orders.ts": text(40_000), "src/api.ts": text(40_000) };
-  const dir = repo(head, { "src/orders.ts": text(41_000), ".gitattributes": "src/api.ts linguist-generated\n" });
-
-  assert.equal(run(dir, "--staged").status, 0);
-  const base = commit(dir);
-  assert.equal(run(dir, "--base", base).status, 0);
-});
-
-test("a listed file now under the cap, deleted or renamed is refused until the same commit removes its line", () => {
-  const head = { ".over-cap-list": "src/a.ts\nsrc/b.ts\nsrc/c.ts\n", "src/a.ts": text(40_000), "src/b.ts": text(40_000), "src/c.ts": text(40_000) };
-  const dir = repo(head, { "src/a.ts": text(3_000), "src/b.ts": null, "src/c.ts": null, "src/c/orders.ts": text(40_000) });
-
-  const refused = run(dir, "--staged");
-
-  assert.equal(refused.status, 1);
-  assert.deepEqual(sizeLines(refused.out), [LISTED("src/a.ts"), LISTED("src/b.ts"), LISTED("src/c.ts"), "size cap: src/c/orders.ts is over"]);
-  const base = commit(dir);
-  assert.deepEqual(sizeLines(run(dir, "--base", base).out), [LISTED("src/a.ts"), LISTED("src/b.ts"), LISTED("src/c.ts"), "size cap: src/c/orders.ts is over"]);
-
-  stage(dir, { ".over-cap-list": "" , "src/c/orders.ts": null });
-  assert.equal(run(dir, "--staged").status, 0);
-  assert.equal(run(dir, "--base", commit(dir)).status, 0);
-});
-
-test("a line the commit adds to the list is refused, a rename's new path included, and the list's first commit adds none", () => {
-  const dir = repo({ ".over-cap-list": "src/a.ts\n", "src/a.ts": text(40_000) }, { ".over-cap-list": "src/a/orders.ts\nsrc/new.ts\n", "src/a.ts": null, "src/a/orders.ts": text(40_000), "src/new.ts": text(40_000) });
-
-  const refused = run(dir, "--staged");
-
-  assert.equal(refused.status, 1);
-  assert.deepEqual(sizeLines(refused.out), [ADDED("src/a/orders.ts"), ADDED("src/new.ts")]);
-  const base = commit(dir);
-  assert.deepEqual(sizeLines(run(dir, "--base", base).out), [ADDED("src/a/orders.ts"), ADDED("src/new.ts")]);
-  assert.equal(run(dir).status, 0, "with no base, no line counts as added");
-
-  const installing = repo({ "src/a.ts": text(40_000) }, { ".over-cap-list": "src/a.ts\n" });
-  assert.equal(run(installing, "--staged").status, 0);
-  assert.equal(run(installing, "--base", commit(installing)).status, 0);
-});
-
-test("a list written again after a commit deleted it is compared with the last list, so it still only shrinks", () => {
-  const dir = repo({ ".over-cap-list": "src/a.ts\n", "src/a.ts": text(40_000) }, { ".over-cap-list": null });
-  commit(dir);
-  stage(dir, { ".over-cap-list": "src/a.ts\nsrc/b.ts\n", "src/b.ts": text(40_000) });
-
-  assert.deepEqual(sizeLines(run(dir, "--staged").out), [ADDED("src/b.ts")]);
-  assert.deepEqual(sizeLines(run(dir, "--base", commit(dir)).out), [ADDED("src/b.ts")]);
-});
-
-test("a line the commit removes while its file stays over the cap is refused, though the commit leaves the file alone", () => {
-  const dir = repo({ ".over-cap-list": "src/a.ts\n", "src/a.ts": text(40_000) }, { ".over-cap-list": "" });
-
-  const refused = run(dir, "--staged");
-
-  assert.equal(refused.status, 1);
-  assert.deepEqual(sizeLines(refused.out), ["size cap: src/a.ts is over"]);
-});
-
-test("whole-tree mode judges every line of the list against the tree, whatever the commit touched", () => {
-  const dir = repo({ ".over-cap-list": "src/gone.ts\nsrc/small.ts\n", "src/small.ts": text(1_000) }, { "README.md": "a repo, edited\n" });
-
-  assert.equal(run(dir, "--staged").status, 0);
-  const base = commit(dir);
-  assert.deepEqual(sizeLines(run(dir, "--base", base).out), [LISTED("src/gone.ts"), LISTED("src/small.ts")]);
-});
-
-test("--write-list writes every judged file over the cap in the staged tree, sorted, and the commit adding it passes", () => {
-  const dir = repo(
-    { "src/b.ts": text(30_000), "src/a.ts": text(25_000), "src/small.ts": text(100), "pnpm-lock.yaml": text(90_000) },
-    { ".gitattributes": "pnpm-lock.yaml linguist-generated\n", "docs/z.md": text(21_000) },
-  );
-  writeFileSync(join(dir, "src/small.ts"), text(30_000));
-
-  const wrote = run(dir, "--write-list");
-
-  assert.deepEqual(wrote, { status: 0, out: "size cap: wrote .over-cap-list, 3 files over the cap\n" });
-  assert.equal(readFileSync(join(dir, ".over-cap-list"), "utf8"), "docs/z.md\nsrc/a.ts\nsrc/b.ts\n");
-  git(dir, "add", ".over-cap-list");
-  assert.equal(run(dir, "--staged").status, 0);
-  assert.equal(run(dir, "--base", commit(dir)).status, 0);
-});
-
 test("a call it cannot run stops with exit 2, never a pass", () => {
   const dir = repo({ ".over-cap-list": "" });
   const stop = (out) => ({ status: 2, out: `size cap: ${out}\n` });
@@ -320,16 +236,6 @@ test("a call it cannot run stops with exit 2, never a pass", () => {
   assert.deepEqual(run(dir, "--base"), stop("--base needs a ref"));
   assert.deepEqual(run(dir, "--staged", "--write-list"), stop("--staged, --base and --write-list each run alone"));
   assert.deepEqual(run(dir, "--base", "0123456789abcdef0123456789abcdef01234567"), stop("--base 0123456789abcdef0123456789abcdef01234567 names no commit in this repo"));
-});
-
-test("a repo's first commit is judged like any other", () => {
-  const dir = mkdtempSync(join(tmpdir(), "size-cap-"));
-  git(dir, "init", "-q", "-b", "main");
-  stage(dir, { "src/orders.ts": text(25_000), ".over-cap-list": "src/orders.ts\n" });
-
-  assert.equal(run(dir, "--staged").status, 0);
-  stage(dir, { ".over-cap-list": null });
-  assert.deepEqual(sizeLines(run(dir, "--staged").out), ["size cap: src/orders.ts is over"]);
 });
 
 test("--staged judges only the files the commit adds or modifies, and whole-tree mode every tracked file", () => {
