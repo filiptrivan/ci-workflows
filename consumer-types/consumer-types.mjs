@@ -110,7 +110,10 @@ export async function check(descriptions, consumers) {
       const checkout = mkdtempSync(join(tmpdir(), "consumer-types-"));
       try {
         run("git", ["worktree", "add", "--detach", checkout, rev], dir);
-        for (const types of named) writeTypes(checkout, types, await typesOf(descriptions[types.description], types));
+        for (const types of named) {
+          const text = await typesOf(descriptions[types.description], types);
+          if (text !== null) writeTypes(checkout, types, text);
+        }
         const result = spawn("sh", ["-c", manifest.typeCheck], checkout);
         if (result.status !== 0) findings.push(...findingsOf(`${result.stdout}\n${result.stderr}`, checkout).map((finding) => ({ repo, ref, ...finding })));
       } finally {
@@ -126,20 +129,16 @@ export async function check(descriptions, consumers) {
 /**
  * Writes each consumer's types from the descriptions at `sha` of the API's clone `provider` into
  * the consumer's working tree, and returns each consumer whose types changed, as { repo, files }.
- * A file whose types already match is not written. Nor is a file whose `withExtension` filter keeps
- * no operation of the description: the API at `sha` does not mark its operations yet, and types
- * of no path would fail every call the consumer makes through that file.
+ * A file whose types already match is not written, nor one that typesOf makes no types for.
  */
 export async function refresh(sha, consumers, { provider }) {
   const changed = [];
   for (const { repo, dir } of consumers) {
     const files = [];
     for (const types of readManifest(dir).types) {
-      const description = JSON.parse(run("git", ["show", `${sha}:${types.description}`], provider));
-      if (types.filter?.withExtension && Object.keys(filtered(description, types.filter).paths).length === 0) continue;
-      const text = await typesOf(description, types);
+      const text = await typesOf(run("git", ["show", `${sha}:${types.description}`], provider), types);
       const path = join(dir, types.path);
-      if (existsSync(path) && readFileSync(path, "utf8") === text) continue;
+      if (text === null || (existsSync(path) && readFileSync(path, "utf8") === text)) continue;
       writeTypes(dir, types, text);
       files.push(types.path);
     }
@@ -204,13 +203,17 @@ function filtered(description, filter) {
 }
 
 /**
- * The types file of the description `description` (its JSON text, or the object it parses to) for
- * the manifest entry `types` ({ description: its path, filter }), by the pinned generator.
+ * The types file of the description's JSON text `text` for the manifest entry `types`
+ * ({ description: its path, filter }), by the pinned generator. Null when a `withExtension` filter
+ * keeps no operation: the description carries no such mark, and types of no path would fail every
+ * call the consumer makes through that file.
  */
-export async function typesOf(description, types) {
+export async function typesOf(text, types) {
+  const kept = filtered(JSON.parse(text), types.filter);
+  if (types.filter?.withExtension && Object.keys(kept.paths).length === 0) return null;
   installPins();
   const { default: openapiTS, astToString, COMMENT_HEADER } = await import("openapi-typescript");
-  const ast = await openapiTS(filtered(typeof description === "string" ? JSON.parse(description) : description, types.filter));
+  const ast = await openapiTS(kept);
   const filter = types.filter ? `, filter ${JSON.stringify(types.filter)}` : "";
   return `${COMMENT_HEADER}// Written by the Consumer types module from ${types.description}${filter}. Never edit it by hand:\n// the types follow the description that production runs.\n\n${astToString(ast)}`;
 }

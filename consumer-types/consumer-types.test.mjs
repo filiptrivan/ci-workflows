@@ -169,7 +169,7 @@ test("a types file with the x-browser-callable filter holds only the marked oper
 });
 
 test("a description with no operation that carries a filter's mark leaves that types file as it is", async () => {
-  // A production that runs a pa-cms with no x-browser-callable mark yet: the browser types would hold no path.
+  // A description whose operations carry no x-browser-callable mark: the browser types would hold no path.
   const api = provider(description());
   const dir = consumer({
     types: [
