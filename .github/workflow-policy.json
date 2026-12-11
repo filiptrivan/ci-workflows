@@ -42,17 +42,6 @@
         "permission contents: read": "listed at the start, 2026-12-08"
       }
     },
-    "no-task-lists.yml": {
-      "deploy": false,
-      "requiredJobs": [
-        "no-task-lists"
-      ],
-      "shortestCronMinutes": null,
-      "items": {
-        "trigger workflow_call": "added with the check, 2026-12-10",
-        "permission contents: read": "added with the check, 2026-12-10"
-      }
-    },
     "pointer-check.yml": {
       "deploy": false,
       "requiredJobs": [
@@ -82,7 +71,6 @@
         "size-cap-tests",
         "size-cap",
         "no-new-plans-tests",
-        "no-task-lists-tests",
         "own-changes-tests",
         "check-moments-tests",
         "workflow-policy"
