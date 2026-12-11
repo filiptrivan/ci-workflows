@@ -1,0 +1,10 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 0f7b774..7c79c91 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -86,4 +86,4 @@ jobs:
+       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+         with:
+           node-version-file: .nvmrc
+-      - run: node --test workflow-policy/slim-jobs.test.mjs workflow-policy/pins.test.mjs
++      - run: node --test workflow-policy/*.test.mjs
