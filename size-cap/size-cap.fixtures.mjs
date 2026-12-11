@@ -46,7 +46,11 @@ export function commit(dir) {
 
 export function run(dir, ...args) {
   const result = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: "utf8" });
-  return { status: result.status, out: result.stdout + result.stderr };
+  // A Failing item's line is set apart as `items`, when the run printed one, so a test of the report reads the report alone.
+  const lines = (result.stdout + result.stderr).split(/(?<=\n)/);
+  const isItem = (line) => line.startsWith("::failing-item::");
+  const items = lines.filter(isItem).map((line) => JSON.parse(line.slice("::failing-item::".length)));
+  return { status: result.status, out: lines.filter((line) => !isItem(line)).join(""), ...(items.length && { items }) };
 }
 
 /** `bytes` bytes of text, in lines. */

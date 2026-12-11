@@ -73,6 +73,11 @@
 //   history-lint.mjs   the history notes
 //   exempt.mjs         the files the check skips
 // No file imports this one, because importing it runs the command.
+//
+// Each failure that fails the run also prints one Failing item, in the one form a Merge queue reads
+// (the PACMS umbrella's scripts/check-plan/failing-items.mjs): a pointer is a `pointer` item named by
+// its message, and a history note a `file` item of the rule `history lint`. The line number is for a
+// person; an item is the same while its line moves.
 
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -80,6 +85,13 @@ import { check } from "./check.mjs";
 import { SiblingTreeError, siblingTreeOf } from "./sibling-tree.mjs";
 
 import { ownChanges } from "../own-changes/own-changes.mjs";
+
+// The start of a Failing item's line.
+const FAILING_ITEM_PREFIX = "::failing-item::";
+
+/** The Failing item of `failure`, a failure that fails the run. */
+const itemOf = ({ file, line, message, history }) =>
+  history ? { kind: "file", file, name: "history lint", line, message } : { kind: "pointer", file, name: message, line };
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -137,8 +149,9 @@ function main(argv) {
   for (const failure of failures) {
     process.stdout.write(`${failure.file}:${failure.line}: ${failure.message}${failure.reportOnly ? " (report only)" : ""}\n`);
   }
-  const failingFiles = new Set(failures.map((failure) => failure.file)).size;
   const fails = failures.some((failure) => !failure.reportOnly);
+  if (!reportOnly) for (const failure of failures.filter((each) => !each.reportOnly)) process.stdout.write(`${FAILING_ITEM_PREFIX}${JSON.stringify(itemOf(failure))}\n`);
+  const failingFiles = new Set(failures.map((failure) => failure.file)).size;
   const notes = failures.filter((failure) => failure.history).length;
   const counted = [
     failures.length > notes && plural(failures.length - notes, "failing pointer"),

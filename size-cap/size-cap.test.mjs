@@ -25,6 +25,16 @@ function bothCalls(dir) {
 
 /* ---------------------------------------------------------------- a break the change brings */
 
+test("each refusal prints a Failing item: the file, the rule size cap and what breaks it; a pass prints none", () => {
+  const dir = repo({}, { "src/orders.ts": text(25_000), "src/stock.ts": text(100) });
+
+  for (const refused of bothCalls(dir)) {
+    assert.deepEqual(refused.items, [{ kind: "file", file: "src/orders.ts", name: "size cap", message: "25,000 bytes = 6,250 tokens (bytes/4)" }]);
+  }
+  const passed = run(repo({}, { "src/stock.ts": text(100) }), "--staged");
+  assert.deepEqual([passed.status, passed.items], [0, undefined]);
+});
+
 test("a new file over the cap is refused with its size, its merge-base value, the code recipe and the footer", () => {
   const dir = repo({}, { "src/orders.ts": text(25_000) });
 

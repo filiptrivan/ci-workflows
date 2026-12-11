@@ -127,7 +127,25 @@ function overCapRule(change, bases, guides) {
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
+// The start of a Failing item's line, in the one form a Merge queue reads (the PACMS umbrella's
+// scripts/check-plan/failing-items.mjs).
+const FAILING_ITEM_PREFIX = "::failing-item::";
+
+/**
+ * The Failing item of the refused break `id` of the value `value`: a `file` item of the rule `size
+ * cap`. A break's id is its file's path, or the path, `: ` and what of the file breaks the rule (its
+ * cap, its mark, an exemption line).
+ */
+function itemOf({ id, value }) {
+  const at = id.indexOf(": ");
+  const file = at === -1 ? id : id.slice(0, at);
+  return { kind: "file", file, name: "size cap", message: at === -1 ? value : `${id.slice(at + 2)}: ${value}` };
+}
+
+/**
+ * The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, items }`.
+ * `items` holds a Failing item's line for each refusal.
+ */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);
   const bases = baseTrees.map(readTree);
@@ -139,7 +157,8 @@ export function sizeCap({ change: changeTree, bases: baseTrees }) {
     refused > 0
       ? `size cap: ${plural(refused, "refusal")}\n`
       : `size cap: no new break against ${against} (${plural(change.files.size, "file")} judged)\n`;
-  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary };
+  const items = judged.flatMap(({ refused: each }) => each.map((refusal) => `${FAILING_ITEM_PREFIX}${JSON.stringify(itemOf(refusal))}\n`)).join("");
+  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary, items };
 }
 
 function main(argv) {
@@ -163,8 +182,8 @@ function main(argv) {
     return 2;
   }
   try {
-    const { pass, out } = sizeCap(changeAndBases({ staged, base }));
-    process.stdout.write(out);
+    const { pass, out, items } = sizeCap(changeAndBases({ staged, base }));
+    process.stdout.write(out + items);
     return pass ? 0 : 1;
   } catch (error) {
     if (!(error instanceof CannotRun)) throw error;
