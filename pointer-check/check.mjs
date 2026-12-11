@@ -2,9 +2,6 @@
 // resolves each pointer in the line and finds the history notes of a resident file. It returns
 // the failures, minus each failure that names a file the repo ignores on purpose.
 
-import { spawnSync } from "node:child_process";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import { exemptMatcher } from "./exempt.mjs";
 import { historyNotes, RESIDENT } from "./history-lint.mjs";
 import { pointersIn } from "./pointers.mjs";
@@ -69,51 +66,45 @@ function checkRepo(repo, only) {
 
 // A path the repo's ignore rules match names a file that is untracked on purpose (a local secrets
 // file, build output), so it is not a pointer that went stale. The rules are tracked, which keeps
-// this the same in CI as on a laptop where the file happens to exist.
+// this the same in CI as on a laptop where the file happens to exist. It removes each such failure
+// from `failures`. A failure's `ignorable` is what a pointer's `located()` gives: `{ owner, path }`.
+// The owner is a Repo, in a checkout or in tree mode.
 //
 // git refuses a path that runs through a symlink ("beyond a symbolic link", pnpm's node_modules)
 // and fails the whole batch with it, so each path is asked about only up to its first symlinked
 // directory, that link included: an ignored directory before that point, or the link itself,
 // covers everything under it.
-function dropIgnored(failures) {
+export function dropIgnored(failures) {
   const asked = new Map();
   for (const failure of failures) {
     const target = failure.ignorable;
     if (!target?.owner || !target.path || target.path.startsWith("..")) continue;
     if (!asked.has(target.owner)) asked.set(target.owner, new Set());
-    for (const candidate of ignoreCandidates(target.owner.root, target.path)) asked.get(target.owner).add(candidate);
+    for (const candidate of ignoreCandidates(target.owner, target.path)) asked.get(target.owner).add(candidate);
   }
-  const ignored = new Set();
-  for (const [owner, candidates] of asked) {
-    const run = spawnSync("git", ["check-ignore", "--no-index", "--stdin", "-z"], {
-      cwd: owner.root,
-      input: `${[...candidates].join("\0")}\0`,
-      encoding: "utf8",
-    });
-    for (const path of run.stdout.split("\0").filter(Boolean)) ignored.add(`${owner.root}\0${path}`);
-  }
+  const ignored = new Map();
+  for (const [owner, candidates] of asked) ignored.set(owner, owner.ignored([...candidates]));
   for (let i = failures.length - 1; i >= 0; i--) {
     const target = failures[i].ignorable;
-    if (!target?.owner || !target.path) continue;
-    const candidates = ignoreCandidates(target.owner.root, target.path);
-    if (candidates.some((candidate) => ignored.has(`${target.owner.root}\0${candidate}`))) failures.splice(i, 1);
+    if (!ignored.has(target?.owner) || !target.path) continue;
+    const candidates = ignoreCandidates(target.owner, target.path);
+    if (candidates.some((candidate) => ignored.get(target.owner).has(candidate))) failures.splice(i, 1);
   }
 }
 
 // The path itself and each directory above it, stopping at the first symlinked directory, which is
 // asked about as itself, without the slash git refuses: an Agent box worktree's `node_modules` is a
 // symlink to the main checkout's, which the box ignores in `.git/info/exclude` as
-// `/Frontend/node_modules`, since the tracked `**/node_modules/` matches only a directory.
-function ignoreCandidates(root, path) {
+// `/Frontend/node_modules`, since the tracked `**/node_modules/` matches only a directory. In a
+// checkout, a directory missing from disk ends the list too.
+function ignoreCandidates(owner, path) {
   const segments = path.replace(/\/+$/, "").split("/");
   const candidates = [];
   for (let i = 1; i < segments.length; i++) {
     const dir = segments.slice(0, i).join("/");
-    try {
-      if (lstatSync(join(root, dir)).isSymbolicLink()) return [...candidates, dir];
-    } catch {
-      break;
-    }
+    const symlink = owner.isSymlink(dir);
+    if (symlink) return [...candidates, dir];
+    if (symlink === undefined) break;
     candidates.push(`${dir}/`);
   }
   candidates.push(path);

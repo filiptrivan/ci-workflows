@@ -3,7 +3,6 @@
 // against a code file's code, with its comments and strings blanked (repo.mjs).
 
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 
 const SNAPSHOT_HEADER = /^(>\s*)?Snapshot as of \d{4}-\d{2}-\d{2}\b/;
 
@@ -43,9 +42,12 @@ export function languageOf(path) {
   return LANGUAGE_OF.get(/^Dockerfile(\.|$)/.test(base) ? "sh" : extensionOf(path).toLowerCase());
 }
 
+// A larger file, as a binary one, is no text the check reads. tree.mjs reads a blob by the same rule.
+export const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+
 export function readText(path) {
   try {
-    if (statSync(path).size > 8 * 1024 * 1024) return undefined;
+    if (statSync(path).size > MAX_TEXT_BYTES) return undefined;
     const text = readFileSync(path, "utf8");
     return text.includes("\0") ? undefined : text;
   } catch {
@@ -298,7 +300,7 @@ function sizeCapGuides(text) {
 
 export function prose(repo, file) {
   const extension = extensionOf(file);
-  const text = readText(join(repo.root, file));
+  const text = repo.read(file);
   if (text === undefined) return [];
   if (SNAPSHOT_HEADER.test(text.slice(0, text.indexOf("\n") === -1 ? undefined : text.indexOf("\n")))) return [];
   if (MARKDOWN_EXTENSIONS.has(extension)) return markdownLines(text).map((line) => ({ ...line, kind: "markdown" }));

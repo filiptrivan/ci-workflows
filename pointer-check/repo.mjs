@@ -1,12 +1,15 @@
-// One checkout: its files, its settings, its sibling checkouts, and the indexes a pointer resolves
-// against (paths, headings, the names code declares and uses, ADR numbers), each built on first use.
+// One checkout, or one commit of a clone (tree mode, tree.mjs). It holds the repo's files, its
+// settings and its siblings. It also holds the indexes a pointer resolves against: paths, headings,
+// the names code declares and uses, and ADR numbers. Each index is built on first use. Every read
+// of a file's contents goes through the Repo, so a tree-mode Repo answers as a checkout does.
 
-import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
+import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError, writeTree } from "./sibling-tree.mjs";
-import { extensionOf, IDENTIFIER, languageOf, readText, skipString } from "./scan.mjs";
+import { Tree } from "./tree.mjs";
+import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
 export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].flatMap((extension) => [
@@ -62,21 +65,28 @@ function words(text) {
     .filter((word) => word.length >= 3 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
 }
 
-// One checkout, and what a pointer resolves against in it.
+// One checkout, or one commit of a clone, and what a pointer resolves against in it.
 export class Repo {
   // `siblingTrees`, by sibling name, the tree each named sibling is read at (sibling-tree.mjs).
-  constructor(root, siblingsBeside = root, siblingTrees = new Map()) {
+  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
+  constructor(root, siblingsBeside = root, siblingTrees = new Map(), at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
     this.siblingTrees = siblingTrees;
+    // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
+    this.source = at?.tree ?? new Checkout(root);
+    this.siblingRefs = at?.siblingRefs;
     // The scratch directories that hold its siblings' trees. The caller removes them.
     this.scratchDirs = [];
-    this.config = Repo.readConfig(root);
-    const { files, linked } = Repo.listFiles(root);
+    this.config = Repo.parseConfig(this.source.config());
+    const { files, links } = this.source.list();
+    const linked = linkedFiles(files, links);
     // `scanned` are real files; `files` adds the paths that reach a file through a symlinked
     // directory, which resolve but are never scanned twice.
     this.scanned = files;
-    this.files = [...files, ...linked];
+    this.files = [...files, ...linked.map(([path]) => path)];
+    // The real file each linked path reaches: a tree has no symlink for a read to follow.
+    this.realPaths = new Map(linked);
     this.fileSet = new Set(this.files);
     this.dirSet = new Set();
     this.byBase = new Map();
@@ -98,10 +108,16 @@ export class Repo {
     this.glossaries = new Map();
   }
 
-  static readConfig(root) {
-    const path = join(root, ".pointer-check.jsonc");
-    if (!existsSync(path)) return { exempt: [], siblings: {}, self: [] };
-    const config = parseJsonc(readFileSync(path, "utf8"));
+  // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
+  // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
+  // sibling it does not name is absent. A commit a clone does not hold throws a SiblingTreeError.
+  static at(clone, ref, { siblings = new Map() } = {}) {
+    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref), siblingRefs: siblings });
+  }
+
+  static parseConfig(text) {
+    if (text === undefined) return { exempt: [], siblings: {}, self: [] };
+    const config = parseJsonc(text);
     return {
       exempt: config.exempt ?? [],
       siblings: config.siblings ?? {},
@@ -111,44 +127,42 @@ export class Repo {
     };
   }
 
-  // Tracked plus untracked-and-unignored, so a file written this session can be pointed at before
-  // it is staged; minus anything deleted from the working tree. A tracked symlink to a directory
-  // in the repo contributes the files under its target at its own path, since that path works.
-  static listFiles(root) {
-    const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    });
-    const listed = [...new Set(out.split("\0").filter(Boolean))];
-    const files = [];
-    const links = [];
-    for (const file of listed) {
-      let stat;
-      try {
-        stat = lstatSync(join(root, file));
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink()) links.push(file);
-      else if (stat.isFile()) files.push(file);
-    }
-    const real = new Set(files);
-    const linked = [];
-    for (const link of links) {
-      const target = readlinkSync(join(root, link));
-      if (isAbsolute(target)) continue;
-      const targetPath = posix.normalize(posix.join(posix.dirname(link), target.split(sep).join("/")));
-      if (targetPath.startsWith("..")) continue;
-      for (const file of real) {
-        if (file.startsWith(`${targetPath}/`)) linked.push(`${link}${file.slice(targetPath.length)}`);
-      }
-    }
-    return { files, linked };
+  // The text of the file at `path`, as scan.mjs `readText` reads one.
+  read(path) {
+    return this.readAll([path])[0];
+  }
+
+  // The text of each file of `paths`. In tree mode it reads them in a few batches of one process.
+  readAll(paths) {
+    return this.source.readAll(paths.map((path) => this.realPaths.get(path) ?? path));
+  }
+
+  // Whether `path` is a symlink: true or false, or, in a checkout, undefined when nothing is there.
+  isSymlink(path) {
+    return this.source.isSymlink(path);
+  }
+
+  // Which paths of `candidates` the repo's ignore rules match. A checkout asks git; a tree-mode
+  // Repo reads the `.gitignore` files its tree holds (gitignore.mjs).
+  ignored(candidates) {
+    return this.source.ignored(candidates);
+  }
+
+  // Stops the batch process of this tree-mode Repo and of its siblings.
+  close() {
+    this.source.close();
+    for (const sibling of this.siblings.values()) sibling?.close();
   }
 
   sibling(name) {
     if (!Object.hasOwn(this.config.siblings, name)) return undefined;
+    if (this.siblingRefs) {
+      if (!this.siblings.has(name)) {
+        const given = this.siblingRefs.get(name);
+        this.siblings.set(name, given ? Repo.at(given.clone, given.ref) : null);
+      }
+      return this.siblings.get(name);
+    }
     if (!this.siblings.has(name)) {
       const paths = [this.config.siblings[name]].flat();
       const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
@@ -206,7 +220,7 @@ export class Repo {
   // term of the same name, as the group's `###` heading did before the index became a table.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
-      const own = headingTargetsIn(readText(join(this.root, file)) ?? "");
+      const own = headingTargetsIn(this.read(file) ?? "");
       const glossary = this.glossaryOf(file);
       const targets = glossary
         ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
@@ -231,12 +245,12 @@ export class Repo {
       const lists = this.files.filter(
         (path) => path === `${folder}/old-names.json` || directlyIn(`${folder}/old-names`, path, "json"),
       );
-      const read = (path) => readText(join(this.root, path)) ?? "";
+      const read = (paths) => this.readAll(paths).map((text) => text ?? "");
       this.glossaries.set(
         file,
         groups.length === 0
           ? undefined
-          : { headwords: groups.flatMap((group) => headwordTargetsIn(read(group))), oldNames: oldNameRowsIn(lists.map(read)) },
+          : { headwords: read(groups).flatMap((text) => headwordTargetsIn(text)), oldNames: oldNameRowsIn(read(lists)) },
       );
     }
     return this.glossaries.get(file);
@@ -272,10 +286,11 @@ export class Repo {
       const declares = new Map();
       const partials = new Set();
       const bases = new Map();
-      this.scanned.forEach((file) => {
+      const named = this.scanned.filter((file) => languageOf(file)?.names);
+      const texts = this.readAll(named);
+      named.forEach((file, at) => {
         const language = languageOf(file);
-        if (!language?.names) return;
-        const text = readText(join(this.root, file));
+        const text = texts[at];
         if (text === undefined) return;
         const scanned = language.scan(text);
         const index = code.length;
@@ -352,6 +367,22 @@ export class Repo {
     const best = Math.max(...scores);
     return best >= 2 && scores.filter((score) => score === best).length === 1 ? 1 : candidates.length;
   }
+}
+
+// The paths that reach a real file through a symlinked directory, each with that file: a tracked
+// symlink to a directory in the repo gives the files under its target at its own path, since that
+// path works. `links`, each `[link, target]`.
+function linkedFiles(files, links) {
+  const linked = [];
+  for (const [link, target] of links) {
+    if (isAbsolute(target)) continue;
+    const targetPath = posix.normalize(posix.join(posix.dirname(link), target.split(sep).join("/")));
+    if (targetPath.startsWith("..")) continue;
+    for (const file of files) {
+      if (file.startsWith(`${targetPath}/`)) linked.push([`${link}${file.slice(targetPath.length)}`, file]);
+    }
+  }
+  return linked;
 }
 
 function usedTogether(files, names) {
