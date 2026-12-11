@@ -1,0 +1,12 @@
+{
+  "name": "consumer-types",
+  "private": true,
+  "description": "The Consumer types module's pins (consumer-types.mjs): openapi-typescript writes each consumer's types, and TypeScript type-checks the tests' fixture consumers. consumer-types.mjs installs them with npm ci on first use.",
+  "type": "module",
+  "dependencies": {
+    "openapi-typescript": "7.13.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

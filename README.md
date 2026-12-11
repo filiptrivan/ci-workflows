@@ -241,8 +241,8 @@ Its tests: `node --test pointer-check/*.test.mjs`, run by `.github/workflows/tes
 ## Size cap
 
 Fails a commit, or CI, when a hand-written file is over 20,000 bytes (5,000 tokens, at bytes / 4)
-and its repo's Over-cap list, `.over-cap-list`, does not hold it, or when the list breaks one of its
-rules. What is judged, the list's rules and each mode: the header of `size-cap/size-cap.mjs`. A file
+and its repo's Over-cap list, the folder `.over-cap-list/`, does not hold it, or when the list breaks
+one of its rules. What is judged, the list's rules and each mode: the header of `size-cap/size-cap.mjs`. A file
 a script or tool writes, or another project's text, is exempt only by a `linguist-generated` or
 `linguist-vendored` mark in the repo's `.gitattributes`, and a `size-cap=<bytes>` mark there narrows a
 file's cap below 20,000 bytes, never above. The refusals name no repo's files; a repo's
@@ -266,7 +266,26 @@ request's base, or the push's previous tip, as `--base`:
 
 This repo is judged too: by its `.githooks/pre-commit`, once `scripts/setup-hooks.sh` points git
 there, and by the `size-cap` job of `.github/workflows/test.yml`, which also runs the tests,
-`node --test size-cap/size-cap.test.mjs`.
+`node --test size-cap/*.test.mjs`.
+
+## Consumer types
+
+Writes a consumer's TypeScript types from an API's OpenAPI description with one pinned
+openapi-typescript, and runs the consumer's own type check on them. Each consumer declares itself in
+`consumer-types.json` at its repo's root: its refs, its type-check command, and each types file with
+its description, path and optional operation filter. The manifest's shape and each command: the
+header of `consumer-types/consumer-types.mjs`. The module holds no consumer list; the caller names
+each consumer's clone.
+
+```bash
+node ../ci-workflows/consumer-types/consumer-types.mjs check --provider <api clone> [--rev <rev>] <repo>=<dir>...
+node ../ci-workflows/consumer-types/consumer-types.mjs refresh --provider <api clone> --sha <sha> <repo>=<dir>...
+```
+
+`check` exits 1 and prints each finding (repo, ref, file, line, field) when a consumer's type check
+fails. `refresh` writes only the types files that changed, and the caller commits them.
+
+Its tests: `node --test consumer-types/consumer-types.test.mjs`.
 
 ## No new plans
 
