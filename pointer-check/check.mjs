@@ -7,17 +7,16 @@ import { historyNotes, RESIDENT } from "./history-lint.mjs";
 import { pointersIn } from "./pointers.mjs";
 import { Repo } from "./repo.mjs";
 import { prose } from "./scan.mjs";
-import { removeScratchDirs } from "./sibling-tree.mjs";
 
 // `siblingTrees`, by sibling name, the tree to read each named sibling at, in place of its
-// checkout (sibling-tree.mjs). A tree that cannot be read throws a SiblingTreeError before the run.
+// checkout (sibling-tree.mjs). A tree that cannot be read throws a SiblingTreeError.
 export function check(root, { only = [], siblingsBeside, siblingTrees = new Map() } = {}) {
   const repo = new Repo(root, siblingsBeside, siblingTrees);
   try {
     repo.readSiblingTrees();
     return checkRepo(repo, only);
   } finally {
-    removeScratchDirs(repo.scratchDirs);
+    repo.close();
   }
 }
 

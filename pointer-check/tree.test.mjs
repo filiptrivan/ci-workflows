@@ -16,6 +16,7 @@ import { pointersIn } from "./pointers.mjs";
 import { declarationsIn, Repo } from "./repo.mjs";
 import { proseOf } from "./scan.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
+import { MissingRefError } from "./tree.mjs";
 
 // Each directory a test makes, removed once the file's tests end.
 const made = [];
@@ -225,6 +226,20 @@ test("a commit the clone does not hold throws a SiblingTreeError, for the repo a
   const tree = Repo.at(dir, first, { siblings: new Map([["umbrella", { clone: umbrella, ref: missing }]]) });
   try {
     assert.throws(() => tree.sibling("umbrella"), SiblingTreeError);
+  } finally {
+    tree.close();
+  }
+});
+
+test("a label opens the message of each error a Tree throws, a commit it lacks and a blob it lacks", () => {
+  const { dir, first } = twoCommits();
+  const label = "--sibling-tree repo=x";
+  assert.throws(() => Repo.at(dir, "0".repeat(40), { label }), (error) => error instanceof MissingRefError && error.message.startsWith(`${label}: `));
+  const blob = git(dir, "rev-parse", `${first}:src/Payment.cs`);
+  rmSync(join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  const tree = Repo.at(dir, first, { label });
+  try {
+    assert.throws(() => tree.read("src/Payment.cs"), (error) => error instanceof SiblingTreeError && error.message.startsWith(`${label}: git could not read`));
   } finally {
     tree.close();
   }

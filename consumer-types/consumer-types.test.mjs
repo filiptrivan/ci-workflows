@@ -168,6 +168,22 @@ test("a types file with the x-browser-callable filter holds only the marked oper
   assert.match(readFileSync(join(dir, "src/api.ts"), "utf8"), /"\/api\/Secrets": \{/);
 });
 
+test("a description with no operation that carries a filter's mark leaves that types file as it is", async () => {
+  // A description whose operations carry no x-browser-callable mark: the browser types would hold no path.
+  const api = provider(description());
+  const dir = consumer({
+    types: [
+      { description: "openapi/api.json", path: "src/api.ts" },
+      { description: "openapi/api.json", path: "src/api-browser.ts", filter: { withExtension: "x-browser-callable" } },
+    ],
+  });
+  write(dir, { "src/api-browser.ts": "// the browser types of before\n" });
+
+  assert.deepEqual(await refresh(api.sha, [{ repo: "shop", dir }], { provider: api.dir }), [{ repo: "shop", files: ["src/api.ts"] }]);
+
+  assert.equal(readFileSync(join(dir, "src/api-browser.ts"), "utf8"), "// the browser types of before\n");
+});
+
 test("a types file with a path prefix filter holds every other path", async () => {
   const routes = { "/api/Brands": { get: listBrands() }, "/api/Storefront/Brands": { get: listBrands() } };
   const api = provider(description({ routes }));

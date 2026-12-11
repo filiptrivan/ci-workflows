@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
-import { SiblingTreeError, writeTree } from "./sibling-tree.mjs";
-import { Tree } from "./tree.mjs";
+import { SiblingTreeError } from "./sibling-tree.mjs";
+import { MissingRefError, Tree } from "./tree.mjs";
 import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
@@ -93,8 +93,6 @@ export class Repo {
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
     this.timeout = at?.timeout;
-    // The scratch directories that hold its siblings' trees. The caller removes them.
-    this.scratchDirs = [];
     this.config = Repo.parseConfig(this.source.config());
     const { files, links } = this.source.list();
     const linked = linkedFiles(files, links);
@@ -127,10 +125,11 @@ export class Repo {
 
   // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
-  // sibling it does not name is absent. A commit a clone does not hold throws a SiblingTreeError.
-  // `timeout`: each git call's time limit in ms, for this repo and its siblings (tree.mjs `Tree`).
-  static at(clone, ref, { siblings = new Map(), timeout } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, { timeout }), siblingRefs: siblings, timeout });
+  // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
+  // `label`: see the Tree constructor (tree.mjs). `timeout`: each git call's time limit in ms, for
+  // this repo and its siblings (tree.mjs `Tree`).
+  static at(clone, ref, { siblings = new Map(), label, timeout } = {}) {
+    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, { label, timeout }), siblingRefs: siblings, timeout });
   }
 
   static parseConfig(text) {
@@ -187,10 +186,14 @@ export class Repo {
       const tree = this.siblingTrees.get(name);
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
-        if (!clone) throw new SiblingTreeError(`--sibling-tree ${name}=${tree}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
-        const dir = writeTree(clone, name, tree);
-        this.scratchDirs.push(dir);
-        this.siblings.set(name, new Repo(dir));
+        const label = `--sibling-tree ${name}=${tree}`;
+        if (!clone) throw new SiblingTreeError(`${label}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
+        try {
+          this.siblings.set(name, Repo.at(clone, tree, { label }));
+        } catch (error) {
+          if (error instanceof MissingRefError) throw new SiblingTreeError(`${label}: ${name} holds no tree ${tree} (its clone ${clone})`);
+          throw error;
+        }
       }
     }
     return this.siblings.get(name);
@@ -234,10 +237,16 @@ export class Repo {
   }
 
   // What a heading pointer lands on in a Markdown file; a glossary's index adds its headwords.
+  // An index's own targets are its group rows, and each ranks as a heading. So a group outranks a
+  // term of the same name, as the group's `###` heading did before the index became a table.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
       const own = headingTargetsIn(this.read(file) ?? "");
-      this.headingTargetsByFile.set(file, [...own, ...(this.glossaryOf(file)?.headwords ?? [])]);
+      const glossary = this.glossaryOf(file);
+      const targets = glossary
+        ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
+        : own;
+      this.headingTargetsByFile.set(file, targets);
     }
     return this.headingTargetsByFile.get(file);
   }
