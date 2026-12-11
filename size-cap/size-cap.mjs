@@ -14,7 +14,8 @@
 //   node size-cap.mjs [--base <ref>]   CI's call: every file HEAD tracks, and its list against
 //                                      <ref>'s, a pull request's base or a push's previous tip
 //   node size-cap.mjs --write-list     writes the list from the staged tree, as the commit that
-//                                      installs the check does: every judged file over the cap
+//                                      installs the check does: an entry for each judged file over
+//                                      the cap
 //
 // Exits 1 printing every refusal, 0 otherwise, 2 when it cannot run (git fails, --base names no
 // commit, or the repo's `.size-cap.json` is broken).
@@ -30,21 +31,31 @@
 // prints "This repo's guide: docs/rules.md." under each resident file's recipe. A kind it does not
 // know, or a guide that is not text, stops the check, so a typo never silently drops a guide.
 //
-// The Over-cap list, `.over-cap-list` at the repo's root, one path per line, itself never judged:
+// The Over-cap list is the folder `.over-cap-list/` at the repo's root. It holds one empty file
+// for each entry: the entry of `src/orders.ts` is `.over-cap-list/src/orders.ts.entry`. With one
+// file for each entry, two changes that each remove or add an entry never conflict in git. The
+// one-file lists conflicted 4 times in 39 hours, 3 in pa-cms and 1 in spiderly (spec
+// pacms-workspace#4481, measured 2026-12-09), as parallel splits removed adjacent lines. The `.entry` ending keeps an entry from
+// matching a tool's glob (`*.test.mjs`, `*.json`, `CLAUDE.md`). An empty `.over-cap-list/.gitkeep`
+// keeps the folder when its last entry goes, so an emptied list is still a list. A repo that has
+// not moved its list yet holds `.over-cap-list` as one file, one path per line. The check reads it
+// as the same list. The list itself is never judged:
 //   - a listed file over the cap passes;
-//   - a listed file now under the cap, deleted or renamed fails until the commit removes its line;
-//   - a line added fails, so the list only shrinks, and a renamed file is a new, unlisted path.
-// A line is stale when its file is gone or no longer over the cap; a mark or a NUL that exempts a
-// listed file leaves its line alone, since the file is still over the cap. Where HEAD or the base
-// holds no list, the list is compared with the last one their history holds, so deleting the list
-// in one push never lets the next add a line; a history that never held one is the commit that
-// installs the check, and adds no line. At pre-commit a line is judged only when the commit
-// touches its file or removes the line, so another file's stale line never blocks a commit; CI
-// judges every line.
+//   - a listed file now under the cap, deleted or renamed fails until the commit removes its entry;
+//   - an entry added fails, so the list only shrinks, and a renamed file is a new, unlisted path;
+//   - a file in the folder that is no entry and no `.gitkeep` fails, since it names no path;
+//   - a folder without its `.gitkeep` fails.
+// An entry is stale when its file is gone or no longer over the cap. A mark or a NUL that exempts a
+// listed file leaves its entry alone, since the file is still over the cap. Where HEAD or the base
+// holds no list, the list is compared with the last one their history holds. So deleting the list
+// in one push never lets the next add an entry. A history that never held one is the commit that
+// installs the check, and it adds no entry. At pre-commit an entry is judged only when the commit
+// touches its file or removes the entry, so another file's stale entry never blocks a commit. The
+// folder's other files are judged only when the commit touches the folder. CI judges them all.
 
 import { spawnSync } from "node:child_process";
-import { realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ownChanges, parentLines } from "../own-changes/own-changes.mjs";
@@ -52,13 +63,18 @@ import { RECIPES, sizeRefusal } from "./size-refusal.mjs";
 
 const CAP_BYTES = 20_000;
 const LIST = ".over-cap-list";
+const FOLDER = `${LIST}/`;
+const ENTRY = ".entry";
+const KEEP = `${FOLDER}.gitkeep`;
 // Plain JSON, never JSONC: a caller's test harness copies this file and its relative imports only,
 // so it imports no parser.
 const SETTINGS = ".size-cap.json";
 const CAP_MARK = "size-cap";
 
-export const STALE_LINE = "on the Over-cap list but now under the cap (or deleted, or renamed): remove its line in this commit";
-export const ADDED_LINE = "a line added to the Over-cap list: the list only shrinks; split the file instead";
+export const STALE_ENTRY = "on the Over-cap list but now under the cap (or deleted, or renamed): remove its entry in this commit";
+export const ADDED_ENTRY = "an entry added to the Over-cap list: the list only shrinks; split the file instead";
+export const NOT_AN_ENTRY = `in the Over-cap list's folder, but its name does not end in ${ENTRY}, so it names no path: delete it`;
+export const NO_KEEP = "the Over-cap list's folder lacks this empty file, which keeps the folder when its last entry goes: add it";
 export const BAD_MARK = `narrows nothing: a ${CAP_MARK} mark takes a whole number of bytes under 20,000, as ${CAP_MARK}=10000`;
 export const SETTINGS_SHAPE = '{ "guides": { "<kind>": "<where this repo says how such a file stays small>" } }';
 
@@ -162,7 +178,7 @@ const narrows = (value) => /^[1-9]\d*$/.test(value) && Number(value) < CAP_BYTES
  * each file whose size-cap mark narrows nothing, with its `mark`.
  */
 function overCap(files, attributeSource) {
-  const sized = withSizes(files.filter((file) => file.path !== LIST));
+  const sized = withSizes(files.filter((file) => file.path !== LIST && !file.path.startsWith(FOLDER)));
   const marks = marksOf(sized, attributeSource);
   const big = [];
   const badMarks = [];
@@ -185,10 +201,33 @@ function blobAt(treeish, path) {
   return out.subarray(header.length + 1, header.length + 1 + Number(header.split(" ")[2])).toString("utf8");
 }
 
-/** The Over-cap list `treeish` holds as a Set, or null when it holds none. */
+/** The path of each file in the list's folder in `treeish` ("" for the index). */
+function folderAt(treeish) {
+  if (treeish === "") return nulSeparated(git(["ls-files", "-z", "--", FOLDER]));
+  if (!isCommit(treeish)) return [];
+  return nulSeparated(git(["ls-tree", "-r", "-z", "--name-only", treeish, "--", FOLDER]));
+}
+
+/** A tree that holds no list. */
+const NO_LIST = { paths: new Set(), strays: [], kept: true };
+
+/**
+ * The Over-cap list `treeish` holds, or null when it holds none. Its `paths` are a Set, from the
+ * folder's entries or the one file's lines. Its `strays` are the folder's files that are neither an
+ * entry nor the `.gitkeep`. `kept` is false when the folder lacks its `.gitkeep`.
+ */
 function listAt(treeish) {
+  const names = folderAt(treeish);
+  if (names.length > 0) {
+    const entries = names.filter((name) => name.endsWith(ENTRY));
+    return {
+      paths: new Set(entries.map((name) => name.slice(FOLDER.length, -ENTRY.length))),
+      strays: names.filter((name) => !name.endsWith(ENTRY) && name !== KEEP),
+      kept: names.includes(KEEP),
+    };
+  }
   const list = blobAt(treeish, LIST);
-  return list === null ? null : new Set(list.split("\n").map((line) => line.replace(/\r$/, "")).filter(Boolean));
+  return list === null ? null : { ...NO_LIST, paths: new Set(list.split("\n").map((line) => line.replace(/\r$/, "")).filter(Boolean)) };
 }
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -211,27 +250,36 @@ function guidesAt(treeish) {
   return guides;
 }
 
-/** The list `ref` holds, else the last its history held (before the commit that deleted it), else null. */
-function lastListAt(ref) {
+/**
+ * The paths of the list `ref` holds, else of the last its history held (before the commit that
+ * deleted it), else null.
+ */
+function lastPathsAt(ref) {
   const list = listAt(ref);
-  if (list || !isCommit(ref)) return list;
+  if (list || !isCommit(ref)) return list?.paths ?? null;
   const deleting = git(["log", "-1", "--format=%H", ref, "--", LIST]).toString("utf8").trim();
-  return deleting ? listAt(`${deleting}^`) : null;
+  return deleting ? (listAt(`${deleting}^`)?.paths ?? null) : null;
 }
 
 
 /**
- * Every refusal, sorted by path: each `judged` file `list` lacks, with its kind's guide from
- * `guides`, each of the `badMarks`, and each line of `list` that `before` (the list it is compared
- * with; null when no line counts as added) lacks, or whose file `judgesLine` and is not among the
- * `big` ones.
+ * Every refusal, sorted by path. `list` is what `listAt` gives. `before` is the Set of paths it is
+ * compared with, or null when no entry counts as added. `judges(path)` says whether to judge an
+ * entry's path, or a file of the folder, or the folder itself (FOLDER). The refusals:
+ * - each `judged` file that `list` lacks, with its kind's guide from `guides`;
+ * - each of the `badMarks`;
+ * - each judged stray of the folder, and its missing `.gitkeep` when the folder is judged;
+ * - each entry that `before` lacks;
+ * - each judged entry whose file is not among the `big` ones.
  */
-function refusalsOf({ big, judged, badMarks }, guides, list, before, judgesLine) {
-  const refusals = judged.filter((file) => !list.has(file.path)).map((file) => ({ path: file.path, text: sizeRefusal(file, guides) }));
+function refusalsOf({ big, judged, badMarks }, guides, list, before, judges) {
+  const refusals = judged.filter((file) => !list.paths.has(file.path)).map((file) => ({ path: file.path, text: sizeRefusal(file, guides) }));
   for (const { path, mark } of badMarks) refusals.push({ path, text: `size cap: ${path}: its mark ${mark === "set" ? CAP_MARK : `${CAP_MARK}=${mark}`} ${BAD_MARK}\n` });
-  for (const path of list) {
-    if (before && !before.has(path)) refusals.push({ path, text: `size cap: ${path}: ${ADDED_LINE}\n` });
-    else if (judgesLine(path) && !big.has(path)) refusals.push({ path, text: `size cap: ${path}: ${STALE_LINE}\n` });
+  for (const path of list.strays.filter(judges)) refusals.push({ path, text: `size cap: ${path}: ${NOT_AN_ENTRY}\n` });
+  if (!list.kept && judges(FOLDER)) refusals.push({ path: KEEP, text: `size cap: ${KEEP}: ${NO_KEEP}\n` });
+  for (const path of list.paths) {
+    if (before && !before.has(path)) refusals.push({ path, text: `size cap: ${path}: ${ADDED_ENTRY}\n` });
+    else if (judges(path) && !big.has(path)) refusals.push({ path, text: `size cap: ${path}: ${STALE_ENTRY}\n` });
   }
   return refusals.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -243,32 +291,41 @@ function refusalsOf({ big, judged, badMarks }, guides, list, before, judgesLine)
  */
 function stagedRefusals() {
   const run = (args) => git(args).toString("utf8");
-  const before = parentLines(run, lastListAt);
-  const list = listAt("") ?? new Set();
+  const before = parentLines(run, lastPathsAt);
+  const list = listAt("") ?? NO_LIST;
   const touched = ownChanges(run);
-  const unlisted = new Set([...(before ?? [])].filter((path) => !list.has(path)));
+  const touchesFolder = [...touched.keys()].some((path) => path.startsWith(FOLDER));
+  const unlisted = new Set([...(before ?? [])].filter((path) => !list.paths.has(path)));
   const files = stagedFiles().filter((file) => /^[AMT]$/.test(touched.get(file.path)) || unlisted.has(file.path));
-  return { refusals: refusalsOf(overCap(files, ["--cached"]), guidesAt(""), list, before, (path) => touched.has(path)), judged: files.length };
+  const judges = (path) => touched.has(path) || (path === FOLDER && touchesFolder);
+  return { refusals: refusalsOf(overCap(files, ["--cached"]), guidesAt(""), list, before, judges), judged: files.length };
 }
 
 /** CI's call: every file HEAD tracks and every line of its list, the list against `base`'s when given. */
 function treeRefusals(base) {
   if (base !== undefined && !isCommit(base)) throw new CannotRun(`--base ${base} names no commit in this repo`);
   const files = committedFiles("HEAD");
-  const list = listAt("HEAD") ?? new Set();
-  const before = base === undefined ? null : lastListAt(base);
+  const list = listAt("HEAD") ?? NO_LIST;
+  const before = base === undefined ? null : lastPathsAt(base);
   return { refusals: refusalsOf(overCap(files, ["--source", "HEAD"]), guidesAt("HEAD"), list, before, () => true), judged: files.length };
 }
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** Writes the list from the staged tree, the one the commit that installs the check lands. */
+/**
+ * Writes the list from the staged tree, the one the commit that installs the check lands: the
+ * folder's `.gitkeep`, and an entry for each judged file over the cap. It replaces the list that
+ * the working tree held.
+ */
 function writeList() {
-  const paths = overCap(stagedFiles(), ["--cached"])
-    .judged.map((file) => file.path)
-    .sort();
-  writeFileSync(join(git(["rev-parse", "--show-toplevel"]).toString("utf8").trim(), LIST), paths.map((path) => `${path}\n`).join(""));
-  process.stdout.write(`size cap: wrote ${LIST}, ${plural(paths.length, "file")} over the cap\n`);
+  const root = git(["rev-parse", "--show-toplevel"]).toString("utf8").trim();
+  const paths = overCap(stagedFiles(), ["--cached"]).judged.map((file) => file.path);
+  rmSync(join(root, LIST), { recursive: true, force: true });
+  for (const file of [KEEP, ...paths.map((path) => `${FOLDER}${path}${ENTRY}`)]) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), "");
+  }
+  process.stdout.write(`size cap: wrote ${LIST}/, ${plural(paths.length, "file")} over the cap\n`);
 }
 
 function main(argv) {
