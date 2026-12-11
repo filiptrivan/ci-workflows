@@ -23,8 +23,8 @@ export class MissingRefError extends SiblingTreeError {}
 
 export class Tree {
   // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a
-  // MissingRefError. `label`, if given, opens the message of each error the Tree throws, so a run
-  // stopped at a later read still names what was read (`--sibling-tree pa-cms=<tree>`).
+  // MissingRefError. `label`, if given, opens the message of each error the Tree throws. So an
+  // error at a later file read still names its source (`--sibling-tree pa-cms=<tree>`).
   constructor(clone, ref, label = undefined) {
     this.clone = clone;
     this.label = label;

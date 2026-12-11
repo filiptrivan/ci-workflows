@@ -109,7 +109,7 @@ export class Repo {
   // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
   // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
-  // `label`, if given, opens the message of each error its Tree throws (tree.mjs).
+  // `label`: see the Tree constructor (tree.mjs).
   static at(clone, ref, { siblings = new Map(), label } = {}) {
     return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, label), siblingRefs: siblings });
   }
@@ -168,8 +168,8 @@ export class Repo {
       const tree = this.siblingTrees.get(name);
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
-        if (!clone) throw new SiblingTreeError(`--sibling-tree ${name}=${tree}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
         const label = `--sibling-tree ${name}=${tree}`;
+        if (!clone) throw new SiblingTreeError(`${label}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
         try {
           this.siblings.set(name, Repo.at(clone, tree, { label }));
         } catch (error) {

@@ -9,8 +9,7 @@ import { Repo } from "./repo.mjs";
 import { prose } from "./scan.mjs";
 
 // `siblingTrees`, by sibling name, the tree to read each named sibling at, in place of its
-// checkout, through the tree mode (sibling-tree.mjs). A tree the clone lacks throws a
-// SiblingTreeError before the run; a blob it lacks throws one at its first read.
+// checkout (sibling-tree.mjs). A tree that cannot be read throws a SiblingTreeError.
 export function check(root, { only = [], siblingsBeside, siblingTrees = new Map() } = {}) {
   const repo = new Repo(root, siblingsBeside, siblingTrees);
   try {

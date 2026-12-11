@@ -3,9 +3,9 @@
 // brings. Then a change in two repos passes, though the sibling's checkout and origin lack it.
 // Given no tree, the check reads a sibling in its checkout, as before.
 //
-// The check reads the tree from the clone's own objects, through the tree mode (tree.mjs), with
-// no scratch directory. So a draft in the clone's working tree never counts, and "tracked" means
-// what the tree holds, an ignored file that the tree tracks included.
+// The check reads the tree from the clone's own objects, through the tree mode (tree.mjs). So a
+// draft in the clone's working tree never counts. "Tracked" means what the tree holds. This
+// includes an ignored file that the tree tracks.
 
 /** A sibling tree that cannot be read: the run stops, so the command exits 2, never 1. */
 export class SiblingTreeError extends Error {}
