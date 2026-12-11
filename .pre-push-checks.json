@@ -24,6 +24,11 @@
       "command": "node --test ratchet/*.test.mjs"
     },
     {
+      "name": "size cap tests",
+      "fast": false,
+      "command": "node --test size-cap/*.test.mjs"
+    },
+    {
       "name": "size cap",
       "fast": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",
