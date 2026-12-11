@@ -129,7 +129,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // The start of a Failing item's line, in the one form a Merge queue reads (the PACMS umbrella's
 // scripts/check-plan/failing-items.mjs).
-const FAILING_ITEM_PREFIX = "::failing-item::";
+export const FAILING_ITEM_PREFIX = "::failing-item::";
 
 /**
  * The Failing item of the refused break `id` of the value `value`: a `file` item of the rule `size
