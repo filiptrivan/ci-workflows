@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
-import { SiblingTreeError, writeTree } from "./sibling-tree.mjs";
-import { Tree } from "./tree.mjs";
+import { SiblingTreeError } from "./sibling-tree.mjs";
+import { MissingRefError, Tree } from "./tree.mjs";
 import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
@@ -76,8 +76,6 @@ export class Repo {
     // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
-    // The scratch directories that hold its siblings' trees. The caller removes them.
-    this.scratchDirs = [];
     this.config = Repo.parseConfig(this.source.config());
     const { files, links } = this.source.list();
     const linked = linkedFiles(files, links);
@@ -110,9 +108,10 @@ export class Repo {
 
   // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
-  // sibling it does not name is absent. A commit a clone does not hold throws a SiblingTreeError.
-  static at(clone, ref, { siblings = new Map() } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref), siblingRefs: siblings });
+  // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
+  // `label`, if given, opens the message of each error its Tree throws (tree.mjs).
+  static at(clone, ref, { siblings = new Map(), label } = {}) {
+    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, label), siblingRefs: siblings });
   }
 
   static parseConfig(text) {
@@ -170,9 +169,13 @@ export class Repo {
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
         if (!clone) throw new SiblingTreeError(`--sibling-tree ${name}=${tree}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
-        const dir = writeTree(clone, name, tree);
-        this.scratchDirs.push(dir);
-        this.siblings.set(name, new Repo(dir));
+        const label = `--sibling-tree ${name}=${tree}`;
+        try {
+          this.siblings.set(name, Repo.at(clone, tree, { label }));
+        } catch (error) {
+          if (error instanceof MissingRefError) throw new SiblingTreeError(`${label}: ${name} holds no tree ${tree} (its clone ${clone})`);
+          throw error;
+        }
       }
     }
     return this.siblings.get(name);
