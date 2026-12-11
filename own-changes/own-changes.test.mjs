@@ -1,4 +1,4 @@
-// Pins what the three checks judge in a merge commit. Each test runs one check's `--staged` CLI, as
+// Pins what the four checks judge in a merge commit. Each test runs one check's `--staged` CLI, as
 // a pre-commit hook runs it. Its repo is a real git repo, stopped in a conflicted merge whose
 // conflict is resolved and staged. A test asserts only the exit code and the printed text
 // (pacms-workspace#1752, a merge commit's checks judge only what neither parent holds).
@@ -17,6 +17,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SIZE_CAP = "size-cap/size-cap.mjs";
 const NO_NEW_PLANS = "no-new-plans/no-new-plans.mjs";
 const POINTER_CHECK = "pointer-check/pointer-check.mjs";
+const NO_TASK_LISTS = "no-task-lists/no-task-lists.mjs";
 
 const IDENTITY = ["-c", "user.name=Check", "-c", "user.email=check@example.com", "-c", "commit.gpgsign=false"];
 
@@ -134,4 +135,33 @@ test("the pointer check refuses the same pointer when the resolution writes it",
   assert.equal(status, 1, out);
   assert.match(out, /^notes\.md:1: `src\/orders\/gone\.ts` resolves to nothing$/m);
   assert.doesNotMatch(out, /docs\/origin\.md/);
+});
+
+/* ------------------------------------------------------------------------------ No task lists */
+
+const TASK_COMMENT = "<!-- TODO resolve -->\n";
+
+test("the no task lists check passes a task list and a task comment that origin's side brought into the merge unchanged", (t) => {
+  const merge = conflictedMerge(t, { theirs: { "todo.md": "- [ ] a task\n", "docs/origin.md": TASK_COMMENT } });
+  const { status, out } = run(merge, NO_TASK_LISTS);
+  assert.equal(status, 0, out);
+});
+
+test("the no task lists check refuses the same comment when the resolution writes it", (t) => {
+  const merge = conflictedMerge(t, { theirs: { "docs/origin.md": TASK_COMMENT }, resolution: { "notes.md": TASK_COMMENT } });
+  const { status, out } = run(merge, NO_TASK_LISTS);
+  assert.equal(status, 1, out);
+  assert.match(out, /^notes\.md:1: a task comment/m);
+  assert.doesNotMatch(out, /docs\/origin\.md/);
+});
+
+test("the no task lists check passes a task comment that origin added to a file both sides changed", (t) => {
+  const shared = "a\nb\nc\nd\ne\n";
+  const merge = conflictedMerge(t, {
+    base: { "shared.md": shared },
+    ours: { "shared.md": `ours\n${shared}` },
+    theirs: { "shared.md": `${shared}${TASK_COMMENT}` },
+  });
+  const { status, out } = run(merge, NO_TASK_LISTS);
+  assert.equal(status, 0, out);
 });

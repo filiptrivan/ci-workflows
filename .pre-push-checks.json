@@ -29,6 +29,11 @@
       "command": "node --test size-cap/*.test.mjs"
     },
     {
+      "name": "no task lists tests",
+      "fast": false,
+      "command": "node --test no-task-lists/*.test.mjs"
+    },
+    {
       "name": "size cap",
       "fast": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",

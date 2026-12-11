@@ -258,6 +258,15 @@ test("a glossary pointer resolves on a group heading, in the index's table or as
   assert.deepEqual(check(dir).lines, []);
 });
 
+test("a glossary pointer to a group that holds a term of its own name lands on the group's row, as on its old heading", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "glossary/orders.md": "# Orders\n\n**Orders**:\nAll orders.\n",
+    "docs/live.md": 'Group: `GLOSSARY.md` → "Orders".\n',
+  });
+  assert.deepEqual(check(dir).lines, []);
+});
+
 test("a glossary pointer to an old name is refused with its new term, its plural too unless its row stops it", () => {
   const dir = repo({
     ...GLOSSARY,

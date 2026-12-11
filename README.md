@@ -7,6 +7,7 @@ Shared CI for our projects:
   [Pointer check](#pointer-check);
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
+- the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 
 ## What the gate does
 
@@ -306,6 +307,20 @@ base, or the push's previous tip, as `--base`:
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
 ```
+
+## No task lists
+
+Fails a commit, or CI, when a repo holds a task list: a file named `todo*.md`, in any case, or a
+TODO, FIXME or XXX comment. A task goes on the team's task board or in an issue. The word in a
+sentence, a string or a heading passes. What it refuses and passes: the header of
+`no-task-lists/no-task-lists.mjs`.
+
+```bash
+node ../ci-workflows/no-task-lists/no-task-lists.mjs --staged  # the files and lines the commit adds, as a pre-commit hook does
+node ../ci-workflows/no-task-lists/no-task-lists.mjs           # every file name and line HEAD tracks
+```
+
+It judges the whole tree, so CI's call needs no base.
 
 ---
 
