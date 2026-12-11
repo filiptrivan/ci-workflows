@@ -18,21 +18,23 @@ const BATCH_SIZE = 500;
 // A request waits at most this long for its answer; a slower one is a git that hangs.
 const WAIT_MS = 120_000;
 
+// A ref that the clone does not hold.
+export class MissingRefError extends SiblingTreeError {}
+
 export class Tree {
-  // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a SiblingTreeError.
-  constructor(clone, ref) {
+  // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a
+  // MissingRefError. `label`, if given, opens the message of each error the Tree throws. So an
+  // error at a later file read still names its source (`--sibling-tree pa-cms=<tree>`).
+  constructor(clone, ref, label = undefined) {
     this.clone = clone;
+    this.label = label;
     const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8" });
-    if (found.status !== 0) throw new SiblingTreeError(`${clone} holds no commit or tree ${ref}`);
+    if (found.status !== 0) throw new MissingRefError(this.labelled(`${clone} holds no commit or tree ${ref}`));
     this.oid = found.stdout.trim();
     // By path, `{ oid, size }`: each file, and each symlink, whose blob is its target.
     this.blobs = new Map();
     const links = new Map();
-    const out = execFileSync("git", ["ls-tree", "-r", "-l", "-z", "--full-tree", this.oid], {
-      cwd: clone,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    });
+    const out = this.git(["ls-tree", "-r", "-l", "-z", "--full-tree", this.oid], { encoding: "utf8" });
     for (const entry of out.split("\0")) {
       const tab = entry.indexOf("\t");
       if (tab === -1) continue;
@@ -88,11 +90,24 @@ export class Tree {
     const texts = [];
     for (let i = 0; i < blobs.length; i += BATCH_SIZE) {
       const chunk = blobs.slice(i, i + BATCH_SIZE);
-      const out = execFileSync("git", ["show", ...chunk.map(({ oid }) => oid)], { cwd: this.clone, maxBuffer: 256 * 1024 * 1024 });
+      const out = this.git(["show", ...chunk.map(({ oid }) => oid)]);
       let at = 0;
       for (const { size } of chunk) texts.push(out.subarray(at, (at += size)).toString("utf8"));
     }
     return texts;
+  }
+
+  // The output of git command `args` in the clone. A git that fails throws a SiblingTreeError.
+  git(args, options = {}) {
+    try {
+      return execFileSync("git", args, { cwd: this.clone, maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], ...options });
+    } catch (error) {
+      throw new SiblingTreeError(this.labelled(`git could not read ${this.clone}: ${error.stderr?.toString().trim() || error.message}`));
+    }
+  }
+
+  labelled(message) {
+    return this.label ? `${this.label}: ${message}` : message;
   }
 
   request(oids) {
@@ -110,10 +125,12 @@ export class Tree {
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage({ oids });
     if (Atomics.wait(this.signal, 0, 0, WAIT_MS) === "timed-out") {
-      throw new SiblingTreeError(`git cat-file gave no answer in ${WAIT_MS / 1000} s in ${this.clone}`);
+      throw new SiblingTreeError(this.labelled(`git cat-file gave no answer in ${WAIT_MS / 1000} s in ${this.clone}`));
     }
     const message = receiveMessageOnPort(this.port)?.message;
-    if (!message || message.error) throw new SiblingTreeError(message?.error ?? `git cat-file gave no answer in ${this.clone}`);
+    if (!message || message.error) {
+      throw new SiblingTreeError(this.labelled(`git could not read ${this.clone}: ${message?.error ?? "git cat-file gave no answer"}`));
+    }
     return message.texts;
   }
 
