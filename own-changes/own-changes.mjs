@@ -5,9 +5,9 @@
 // Outside a merge, these are all the paths that the index changes against HEAD. A merge is in
 // progress when MERGE_HEAD exists. Then a file that one parent brought unchanged belongs to that
 // parent, whose own commits were judged. So a path is the merge's own only when its staged entry
-// differs from the entry of each parent. Without this rule, a Catch-up merge's checks judged each file that origin changed. They refused
-// the commit for lines that its session never wrote. When both sides change a file, the file is
-// the merge's own. A check that judges whole files then judges origin's lines in it too.
+// differs from the entry of each parent. Without this rule, a Catch-up merge's checks judged each
+// file that origin changed. They refused the commit for lines that its session never wrote. When
+// both sides change a file, the file is the merge's own. A check that judges whole files then judges origin's lines in it too.
 //
 // Each function takes the caller's `git(args)`, which runs git in the repo and returns its stdout.
 // So each check keeps its own way to fail when git fails.

@@ -2,6 +2,7 @@
 // or no option) run it: each test builds a real git repo in a temp folder, so the change and its
 // merge-base are two real git trees, and asserts only the exit code and the printed text. It is a rule
 // of the Ratchet module (ratchet/ratchet.mjs), so the merge-base holds the known plans, and no list does.
+// What a merge's parents bring: own-changes/own-changes.test.mjs.
 //
 //   node --test no-new-plans/no-new-plans.test.mjs
 
@@ -123,24 +124,6 @@ test("CI's call compares HEAD with its merge-base with --base, so a plan the bas
 
   assert.equal(run(dir, "--base", "main").status, 0);
   assert.equal(run(dir, "--base", start).status, 1, "against the old tip, the merge brings main's plan");
-});
-
-test("in a merge, a plan that a parent holds is known, and a plan the resolution adds is refused", (t) => {
-  const dir = repo(t, PLANS);
-  git(dir, "checkout", "-q", "-b", "other");
-  stage(dir, { "docs/plans/other-plan.md": "from the other side\n" });
-  commit(dir);
-  git(dir, "checkout", "-q", "main");
-  stage(dir, { "src/a.mjs": "a\n" });
-  commit(dir);
-  git(dir, "merge", "-q", "--no-commit", "other");
-
-  assert.equal(run(dir, "--staged").status, 0);
-  stage(dir, { "docs/plans/my-plan.md": "added in the merge\n" });
-  const refused = run(dir, "--staged");
-  assert.equal(refused.status, 1);
-  assert.match(refused.output, /^no new plans: docs\/plans\/my-plan is/m);
-  assert.doesNotMatch(refused.output, /other-plan/);
 });
 
 test("--base exits 2 when it names no commit", (t) => {
