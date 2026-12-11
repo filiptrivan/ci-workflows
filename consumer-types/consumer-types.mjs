@@ -23,8 +23,8 @@
 //
 // The caller gives each consumer as `{ repo, dir, refs? }`: a name for the findings, the folder of a
 // clone, and the refs to check. Without `refs`, the manifest in the clone's working tree names them.
-// With `refs`, the working tree is not read: the Merge queue's checks clones keep the working tree
-// of the day they were made, and only their refs move (umbrella scripts/merge-queue/checks-run.mjs).
+// With `refs`, the module reads no working tree. The Merge queue's checks clones keep the working
+// tree of the day they were made, and only their refs move (umbrella scripts/merge-queue/checks-run.mjs).
 // This module holds no consumer list, no repo name and no secret; it fetches nothing, so the caller
 // fetches each clone first.
 //
@@ -92,8 +92,8 @@ export function installPins() {
 /**
  * Type-checks each consumer at each of its refs against `descriptions` ({ [description path]: its
  * JSON text }), and returns each finding as { repo, ref, file, line, field, message }. A ref whose
- * manifest names none of the descriptions is not checked, nor is a ref with no manifest of a
- * consumer given with `refs`. No findings means green.
+ * manifest names none of the descriptions gets no check. A consumer given with `refs` gets no check
+ * at a ref that holds no manifest. No findings means green.
  *
  * `field` is the first name the diagnostic quotes: the field of a TS2339 ("Property 'name' does not
  * exist"), the route of a removed path. In another kind of diagnostic it may be a type or a value,
@@ -159,7 +159,7 @@ function manifestsAtRefs({ dir, refs }) {
 }
 
 /** Each description path a manifest of `consumers` names at one of its refs (check's), once. */
-export function namedDescriptions(consumers) {
+function namedDescriptions(consumers) {
   return [...new Set(consumers.flatMap((consumer) => manifestsAtRefs(consumer).flatMap(({ manifest }) => manifest.types.map(({ description }) => description))))];
 }
 
