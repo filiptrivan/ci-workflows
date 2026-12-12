@@ -139,8 +139,9 @@ function guidesOrNone(tree) {
 /**
  * The breaks of the Size cap on `tree` (ratchet/ratchet.mjs `breaksOf`): its files over their cap and
  * its marks that break a rule of marks.mjs on their own. A widened cap is a break only against a
- * merge-base, so one tree holds none. A file's break sits in the file, with its size; a mark's
- * sits in its `.gitattributes` file, with no size.
+ * merge-base, so one tree holds none. A file's break sits in the file, with its size. A mark's break
+ * has no size. It sits in the file that its id names before ": ": the `.gitattributes` file of an
+ * exemption line, or the marked file of a `size-cap` mark (marks.mjs builds each id so).
  */
 export function breaksOn(tree) {
   const reading = readTree(tree);
