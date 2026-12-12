@@ -7,6 +7,7 @@ Shared CI for our projects:
   [Pointer check](#pointer-check);
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
+- the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 
 ## What the gate does
 
@@ -239,20 +240,23 @@ Its tests: `node --test pointer-check/*.test.mjs`, run by `.github/workflows/tes
 
 ## Size cap
 
-Fails a commit, or CI, when a hand-written file is over 20,000 bytes (5,000 tokens, at bytes / 4)
-and its repo's Over-cap list, the folder `.over-cap-list/`, does not hold it, or when the list breaks
-one of its rules. What is judged, the list's rules and each mode: the header of `size-cap/size-cap.mjs`. A file
-a script or tool writes, or another project's text, is exempt only by a `linguist-generated` or
-`linguist-vendored` mark in the repo's `.gitattributes`, and a `size-cap=<bytes>` mark there narrows a
-file's cap below 20,000 bytes, never above. The refusals name no repo's files; a repo's
-`.size-cap.json` can add, for each kind of file, a line naming that repo's own guide.
+Fails a commit, or CI, when the change brings a new break of the Size cap: a hand-written file that
+crosses 20,000 bytes (5,000 tokens, at bytes / 4), or a new exemption mark. It is the first rule of
+the **Ratchet module** (`ratchet/`): the known breaks are read from the change's merge-base, so no
+list of breaks lives in a repo. A file already over the cap on the merge-base passes, also when it
+grows. What is judged and each mode: the header of `size-cap/size-cap.mjs`; the marks:
+`size-cap/marks.mjs`. A file a script writes is exempt by a `linguist-generated` mark in the repo's
+`.gitattributes`, and a new exemption line passes only when a script of the repo names the file
+(`size-cap/marks.mjs`). A
+`size-cap=<bytes>` mark there narrows a file's cap below 20,000 bytes, and a mark that widens a cap is
+refused. The refusals name no repo's files; a repo's `.size-cap.json` can add, for each kind of file,
+a line naming that repo's own guide.
 
 Run it from a repo checked out beside this one:
 
 ```bash
-node ../ci-workflows/size-cap/size-cap.mjs --staged            # the commit's files, as a pre-commit hook does
-node ../ci-workflows/size-cap/size-cap.mjs --base origin/main  # every tracked file, the list against main's
-node ../ci-workflows/size-cap/size-cap.mjs --write-list        # writes the list from the staged tree
+node ../ci-workflows/size-cap/size-cap.mjs --staged            # the index against HEAD, as a pre-commit hook does
+node ../ci-workflows/size-cap/size-cap.mjs --base origin/main  # HEAD against its merge-base with main
 ```
 
 Add the caller, a job in a workflow that runs on push and pull request; it passes the pull
@@ -265,7 +269,7 @@ request's base, or the push's previous tip, as `--base`:
 
 This repo is judged too: by its `.githooks/pre-commit`, once `scripts/setup-hooks.sh` points git
 there, and by the `size-cap` job of `.github/workflows/test.yml`, which also runs the tests,
-`node --test size-cap/*.test.mjs`.
+`node --test size-cap/size-cap.test.mjs ratchet/ratchet.test.mjs`.
 
 ## Consumer types
 
@@ -303,6 +307,20 @@ base, or the push's previous tip, as `--base`:
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
 ```
+
+## No task lists
+
+Fails a commit, or CI, when a repo holds a task list: a file named `todo*.md`, in any case, or a
+TODO, FIXME or XXX comment. A task goes on the team's task board or in an issue. The word in a
+sentence, a string or a heading passes. What it refuses and passes: the header of
+`no-task-lists/no-task-lists.mjs`.
+
+```bash
+node ../ci-workflows/no-task-lists/no-task-lists.mjs --staged  # the files and lines the commit adds, as a pre-commit hook does
+node ../ci-workflows/no-task-lists/no-task-lists.mjs           # every file name and line HEAD tracks
+```
+
+It judges the whole tree, so CI's call needs no base.
 
 ---
 

@@ -19,9 +19,19 @@
       "ci": ["check moments tests"]
     },
     {
+      "name": "ratchet tests",
+      "fast": false,
+      "command": "node --test ratchet/*.test.mjs"
+    },
+    {
       "name": "size cap tests",
       "fast": false,
       "command": "node --test size-cap/*.test.mjs"
+    },
+    {
+      "name": "no task lists tests",
+      "fast": false,
+      "command": "node --test no-task-lists/*.test.mjs"
     },
     {
       "name": "size cap",

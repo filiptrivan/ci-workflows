@@ -1,5 +1,6 @@
 // The text of a Size cap refusal for a file over its cap (size-cap.mjs judges which): its size
-// and cap, the split recipe for its kind of file, the repo's guide for that kind, and the footer.
+// (sizeOf, the break's value), then its fix (sizeFix): its cap, the split recipe for its kind of file,
+// the repo's guide for that kind, and the footer.
 // The recipes name no repo's files, so every repo, a public one too, reads the same words.
 
 export const SPLIT =
@@ -8,8 +9,9 @@ export const SPLIT =
   "A split that only spreads the same code over more files fails review.";
 
 export const FOOTER =
-  "If a script or tool writes this file, mark it `linguist-generated` in .gitattributes in this\n" +
-  "same commit instead. --no-verify does not help: CI runs the same check on the push.";
+  "If a script of this repo writes this file, mark it `linguist-generated` in .gitattributes in this\n" +
+  "same commit instead; a new mark passes only when a script of this repo names the file. --no-verify\n" +
+  "does not help: CI runs the same check on the push.";
 
 export const RECIPES = {
   code:
@@ -63,20 +65,23 @@ function kindOf(path) {
   return "code";
 }
 
-const grouped = (number) => String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+export const grouped = (number) => String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 const tokens = (bytes) => `${grouped(Math.ceil(bytes / 4))} tokens`;
 
+/** A file's size, the value of its break: `25,000 bytes = 6,250 tokens (bytes/4)`. */
+export const sizeOf = ({ bytes }) => `${grouped(bytes)} bytes = ${tokens(bytes)} (bytes/4)`;
+
 /**
- * The refusal of a file over its cap: its size and its `cap`, with the mark that narrowed it when
- * `narrowedBy` names one, then the recipe for its kind and the repo's guide for that kind from
- * `guides`, then the footer. A resident file is cut line by line, so it takes no split.
+ * The fix of a file over its `cap`: the cap, with the mark that narrowed it when `narrowedBy` names
+ * one, then the recipe for its kind and the repo's guide for that kind from `guides`, then the
+ * footer. A resident file is cut line by line, so it takes no split.
  */
-export function sizeRefusal({ path, bytes, cap, narrowedBy }, guides) {
+export function sizeFix({ path, cap, narrowedBy }, guides) {
   const limit = `${tokens(cap)} (${grouped(cap)} bytes)`;
   const capIs = narrowedBy ? `Its cap is ${limit}, narrowed by its ${narrowedBy} mark in .gitattributes.` : `The cap is ${limit}.`;
   const kind = kindOf(path);
   const advice = [kind === "resident" ? RECIPES.resident : `${SPLIT}\n\n${RECIPES[kind]}`];
   if (guides[kind]) advice.push(`This repo's guide: ${guides[kind]}.`);
-  return `size cap: ${path} is ${grouped(bytes)} bytes = ${tokens(bytes)} (bytes/4). ${capIs}\n\n${advice.join("\n\n")}\n\n${FOOTER}\n`;
+  return `${capIs}\n\n${advice.join("\n\n")}\n\n${FOOTER}`;
 }
