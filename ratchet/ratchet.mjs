@@ -3,7 +3,8 @@
 // repo: the merge-base holds the known breaks.
 //
 // This file builds the exact kind of rule: one that gives the breaks of a tree (`judgeTrees`). The
-// measured kind, judged against a stored reading, is not built yet. The breaks of a rule grow only in
+// measured kind, judged against a reading that the Merge queue stores of the Base branch, is
+// readings.mjs's (`judgeReading`). The breaks of a rule grow only in
 // the commit that tightens the rule (`judge`'s `tightens`), so no hand edit moves a Ratchet back.
 //
 // The git reads of the merge-base and the change: trees.mjs. A rule's own reads: its own folder
