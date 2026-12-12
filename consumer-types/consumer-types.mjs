@@ -22,11 +22,14 @@
 //                                         leaves the file as it is when no operation carries it
 //   { "withoutPathPrefix": "<prefix>" }   every path except those that start with the prefix
 //
-// The caller gives each consumer as `{ repo, dir }`: a name for the findings, and the folder of a
-// clone. This module holds no consumer list, no repo name and no secret; it fetches nothing, so the
-// caller fetches each clone first.
+// The caller gives each consumer as `{ repo, dir, refs? }`: a name for the findings, the folder of a
+// clone, and the refs to check. Without `refs`, the manifest in the clone's working tree names them.
+// With `refs`, the module reads no working tree. The Merge queue's checks clones keep the working
+// tree of the day they were made, and only their refs move (umbrella scripts/merge-queue/checks-run.mjs).
+// This module holds no consumer list, no repo name and no secret; it fetches nothing, so the caller
+// fetches each clone first.
 //
-//   node consumer-types.mjs check --provider <api clone> [--rev <rev>] <repo>=<dir>...
+//   node consumer-types.mjs check --provider <api clone> [--rev <rev>] <repo>=<dir>[@<ref>,<ref>...]...
 //       reads each description a manifest names at <rev> (HEAD by default) of the API's clone, and
 //       prints each finding; exit 1 on a finding
 //   node consumer-types.mjs refresh --provider <api clone> --sha <sha> <repo>=<dir>...
@@ -90,7 +93,8 @@ export function installPins() {
 /**
  * Type-checks each consumer at each of its refs against `descriptions` ({ [description path]: its
  * JSON text }), and returns each finding as { repo, ref, file, line, field, message }. A ref whose
- * manifest names none of the descriptions is not checked. No findings means green.
+ * manifest names none of the descriptions gets no check. A consumer given with `refs` gets no check
+ * at a ref that holds no manifest. No findings means green.
  *
  * `field` is the first name the diagnostic quotes: the field of a TS2339 ("Property 'name' does not
  * exist"), the route of a removed path. In another kind of diagnostic it may be a type or a value,
@@ -98,13 +102,9 @@ export function installPins() {
  */
 export async function check(descriptions, consumers) {
   const findings = [];
-  for (const { repo, dir } of consumers) {
-    const clone = readManifest(dir);
-    for (const ref of clone.refs) {
-      const rev = revOf(dir, ref);
-      // The ref's own manifest when it has one, since its types may lie elsewhere than the clone's.
-      const shown = spawn("git", ["show", `${rev}:${MANIFEST}`], dir);
-      const manifest = shown.status === 0 ? parseManifest(shown.stdout, `${ref}:${MANIFEST}`) : clone;
+  for (const consumer of consumers) {
+    const { repo, dir } = consumer;
+    for (const { ref, rev, manifest } of manifestsAtRefs(consumer)) {
       const named = manifest.types.filter(({ description }) => Object.hasOwn(descriptions, description));
       if (named.length === 0) continue;
       const checkout = mkdtempSync(join(tmpdir(), "consumer-types-"));
@@ -145,6 +145,26 @@ export async function refresh(sha, consumers, { provider }) {
     if (files.length > 0) changed.push({ repo, files });
   }
   return changed;
+}
+
+/**
+ * Each ref of `consumer` (check's) as { ref, rev, manifest }: its commit, and the ref's own manifest,
+ * since its types may lie elsewhere than the clone's. A ref with no manifest takes the working
+ * tree's, unless the consumer names its refs; then the ref is left out.
+ */
+function manifestsAtRefs({ dir, refs }) {
+  const clone = refs ? null : readManifest(dir);
+  return (refs ?? clone.refs).flatMap((ref) => {
+    const rev = revOf(dir, ref);
+    const shown = spawn("git", ["show", `${rev}:${MANIFEST}`], dir);
+    const manifest = shown.status === 0 ? parseManifest(shown.stdout, `${ref}:${MANIFEST}`) : clone;
+    return manifest ? [{ ref, rev, manifest }] : [];
+  });
+}
+
+/** Each description path a manifest of `consumers` names at one of its refs (check's), once. */
+function namedDescriptions(consumers) {
+  return [...new Set(consumers.flatMap((consumer) => manifestsAtRefs(consumer).flatMap(({ manifest }) => manifest.types.map(({ description }) => description))))];
 }
 
 /** Writes `text` to the types file of the manifest entry `types` in the checkout at `root`, its folder made first. */
@@ -300,12 +320,15 @@ function run(command, args, cwd) {
   return result.stdout;
 }
 
-/** The consumers named on the command line as `<repo>=<dir>`. */
+/** The consumers named on the command line as `<repo>=<dir>`, or `<repo>=<dir>@<ref>,<ref>...` with their refs. */
 function consumersOf(positionals) {
   return positionals.map((arg) => {
     const at = arg.indexOf("=");
-    if (at <= 0) throw new Error(`"${arg}" is not <repo>=<dir>`);
-    return { repo: arg.slice(0, at), dir: resolve(arg.slice(at + 1)) };
+    if (at <= 0) throw new Error(`"${arg}" is not <repo>=<dir>[@<ref>,<ref>...]`);
+    const [dir, refs] = arg.slice(at + 1).split("@");
+    const named = refs?.split(",").filter(Boolean);
+    if (refs !== undefined && named.length === 0) throw new Error(`"${arg}" names no ref after its @`);
+    return { repo: arg.slice(0, at), dir: resolve(dir), ...(named && { refs: named }) };
   });
 }
 
@@ -317,7 +340,7 @@ async function main(argv) {
     options: { provider: { type: "string" }, rev: { type: "string" }, sha: { type: "string" } },
   });
   if (!["check", "refresh"].includes(command) || !values.provider || positionals.length === 0 || (command === "refresh" && !values.sha)) {
-    console.error("usage: consumer-types.mjs check --provider <dir> [--rev <rev>] <repo>=<dir>...\n       consumer-types.mjs refresh --provider <dir> --sha <sha> <repo>=<dir>...");
+    console.error("usage: consumer-types.mjs check --provider <dir> [--rev <rev>] <repo>=<dir>[@<ref>,<ref>...]...\n       consumer-types.mjs refresh --provider <dir> --sha <sha> <repo>=<dir>...");
     return 2;
   }
   const consumers = consumersOf(positionals);
@@ -327,8 +350,7 @@ async function main(argv) {
     return 0;
   }
   const rev = values.rev ?? "HEAD";
-  const paths = new Set(consumers.flatMap(({ dir }) => readManifest(dir).types.map(({ description }) => description)));
-  const descriptions = Object.fromEntries([...paths].map((path) => [path, run("git", ["show", `${rev}:${path}`], provider)]));
+  const descriptions = Object.fromEntries(namedDescriptions(consumers).map((path) => [path, run("git", ["show", `${rev}:${path}`], provider)]));
   const findings = await check(descriptions, consumers);
   for (const { repo, ref, file, line, field, message } of findings) {
     console.log(`${repo} ${ref} ${file ?? "(no file)"}${line ? `:${line}` : ""}${field ? ` ${field}` : ""}\n  ${message.replaceAll("\n", "\n  ")}`);
