@@ -8,6 +8,7 @@ Shared CI for our projects:
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
+- the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
 
 ## What the gate does
 
@@ -289,6 +290,22 @@ node ../ci-workflows/consumer-types/consumer-types.mjs refresh --provider <api c
 fails. `refresh` writes only the types files that changed, and the caller commits them.
 
 Its tests: `node --test consumer-types/consumer-types.test.mjs`.
+
+## Mutation score
+
+Fails a commit, or a push, when a Test cleanup area's score in `mutation-scores/<area>.json` falls
+below the stored reading of the Base branch. It is a measured rule of the **Ratchet module**
+(`ratchet/readings.mjs`): only the Merge queue writes the reading. A fall passes only when a commit
+of the change has a `Ratchet-back: <reason>` trailer and its diff changes or deletes a test. With no
+stored reading, as on a laptop or in GitHub's CI, it passes and says so. What a fall is, and each mode:
+the header of `mutation-score/mutation-score.mjs`.
+
+```bash
+node ../ci-workflows/mutation-score/mutation-score.mjs --repo umbrella --staged --message-file "$1"  # a commit-msg hook
+node ../ci-workflows/mutation-score/mutation-score.mjs --repo pa-cms --base origin/master            # a push
+```
+
+Its tests: `node --test mutation-score/*.test.mjs`.
 
 ## No new plans
 

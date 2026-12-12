@@ -36,6 +36,14 @@ test("a new break passes only when the rule says the change's own tightening bri
   assert.deepEqual(judged.lines, ["a rule: tightened is 4; on the merge-base: none. Admitted: this change tightens the rule.\n"]);
 });
 
+test("a new break passes when the rule admits it, and its line gives the rule's reason", () => {
+  const judged = judge({ ...rule, admits: (id) => (id === "fell" ? "a test went on purpose" : null) }, { bases: [new Map()], change: new Map([["fell", "50 %"], ["other", "1"]]) });
+
+  assert.equal(judged.pass, false);
+  assert.deepEqual(judged.admitted.map(({ id }) => id), ["fell"]);
+  assert.equal(judged.lines[1], "a rule: fell is 50 %; on the merge-base: none. Admitted: a test went on purpose.\n");
+});
+
 test("with no merge-base, every break is new", () => {
   assert.equal(judge(rule, { bases: [], change: new Map([["old", "5"]]) }).refused.length, 1);
 });
