@@ -30,8 +30,12 @@ export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? "/var/lib/merge-
 /** The file of the reading of `commit` of `repo` in `store`. */
 export const readingPath = (store, repo, commit) => join(store, repo, `${commit}.json`);
 
-/** How many Base branch commits a read walks back from the merge-base before it gives up. */
-export const WALK_LIMIT = 1000;
+/**
+ * How many ancestors a read walks back from the merge-base before it gives up. The walk counts
+ * every ancestor (`baseReading`), and the umbrella gained about 1300 of them in the 6 days to
+ * 2026-12-12. A walk of 5000 took 0.16 s on the Factory box that day.
+ */
+export const WALK_LIMIT = 5000;
 
 const short = (commit) => commit.slice(0, 12);
 
@@ -66,15 +70,14 @@ export function storedReading(store, repo, commits) {
 }
 
 /**
- * The stored reading of `repo` for the merge-base `mergeBase` of the git repo at `cwd`: its own, or
- * the newest one of its ancestors by commit date, at most WALK_LIMIT commits back (storedReading's).
- * It throws CannotRun when git cannot list the commits.
+ * The stored reading of `repo` for the merge-base `mergeBase` of the git repo at `cwd`. It is the
+ * merge-base's own reading, or else the newest reading of its ancestors by commit date, at most
+ * WALK_LIMIT commits back. It throws CannotRun when git cannot list the commits.
  *
- * It reads every ancestor, not the first-parent line alone. A laptop's "Merge remote-tracking branch
- * 'origin/main'" makes origin's earlier tip the second parent, so origin's main reaches its earlier
- * tips through second parents: on 2026-12-12 the umbrella's seed reading of 0a4e727dd was 1309
- * commits back among all ancestors and on no first-parent line. Only the Merge queue writes a
- * reading, and only of a commit it landed, so each reading found is of an earlier Base branch tip.
+ * The walk reads every ancestor, not the first-parent line alone. A laptop's "Merge
+ * remote-tracking branch 'origin/main'" makes origin's earlier tip a second parent. On 2026-12-12
+ * the umbrella's seed reading (0a4e727dd) was on no first-parent line of origin's main. Only the
+ * Merge queue writes a reading, of a commit it landed. So each reading found is of an earlier tip.
  */
 export function baseReading(repo, mergeBase, { store = READINGS_DIR, limit = WALK_LIMIT, cwd = process.cwd() } = {}) {
   const run = spawnSync("git", ["rev-list", "-n", String(limit), mergeBase], { cwd, encoding: "utf8" });

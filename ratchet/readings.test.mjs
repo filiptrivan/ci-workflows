@@ -63,8 +63,7 @@ test("the module reads the newest stored reading of the merge-base's commit, or 
 });
 
 test("baseReading reads the newest reading among all the merge-base's ancestors, so a Base tip that a later merge made a second parent is still read", (t) => {
-  // The umbrella's main often takes a laptop's "Merge remote-tracking branch 'origin/main'": its first
-  // parent is the laptop's own line, and origin's earlier tip, which holds the reading, is its second.
+  // The shape of history that baseReading's comment names.
   const dir = scratch(t);
   const repo = join(dir, "repo");
   let second = 0;
