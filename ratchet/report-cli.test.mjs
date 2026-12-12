@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { gatesIn, GATES_FOLDER } from "./readings.mjs";
-import { countsIn, optionsOf, treeRules, umbrellaRepos } from "./report-cli.mjs";
+import { NEW_PLAN } from "../no-new-plans/no-new-plans.mjs";
+import { breaksIn, countsIn, optionsOf, treeRules, umbrellaRepos } from "./report-cli.mjs";
 import { CannotRun } from "./trees.mjs";
 
 const scratch = (t) => {
@@ -59,6 +60,25 @@ test("a rule's count is its breaks on the Base branch commit at each time, once 
     { rule: "no new plans", repo: "umbrella", at: "2026-12-05T10:00:00.000Z", breaks: 1 },
     { rule: "no new plans", repo: "umbrella", at: "2026-12-12T10:00:00.000Z", breaks: 3 },
   ]);
+});
+
+test("--breaks gives each break now with its files and size, and the commits of the last 30 days that touch them", async (t) => {
+  const dir = scratch(t);
+  history(dir, [
+    { days: 40, files: { "docs/plans/a.md": "a\n" } },
+    { days: 20, files: CALLS_PLANS },
+    { days: 5, files: { "docs/plans/a.md": "a2\n" } },
+  ]);
+  const rules = (await treeRules()).filter(({ name }) => name === "no new plans");
+
+  const breaks = breaksIn("umbrella", dir, rules, new Date(NOW).toISOString());
+
+  assert.deepEqual(
+    breaks.map(({ fix, ...each }) => each),
+    [{ rule: "no new plans", repo: "umbrella", id: "docs/plans/a", value: "a plan of 1 file (docs/plans/a.md)", paths: ["docs/plans/a.md"], bytes: 0, commits: 1 }],
+  );
+  assert.equal(breaks[0].fix, NEW_PLAN);
+  assert.deepEqual(breaksIn("umbrella", dir, rules, new Date(NOW - 30 * DAY_MS).toISOString()), [], "a commit whose workflows call no rule has no break of it");
 });
 
 test("the rules are each ci-workflows folder whose module gives breaksOn and which has its reusable workflow, and no other module is imported", async (t) => {

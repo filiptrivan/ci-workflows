@@ -38,7 +38,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { judgeTrees } from "../ratchet/ratchet.mjs";
+import { breaksOf, judgeTrees } from "../ratchet/ratchet.mjs";
 import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
 import { attributesOf, blobsOf, CannotRun, filesOf, textAt } from "../ratchet/trees.mjs";
 import { CAP_BYTES, CAP_MARK, capOf, markRules, onBases } from "./marks.mjs";
@@ -126,14 +126,29 @@ function overCapRule(change, bases, guides) {
   };
 }
 
+/** The guides of `tree` (`guidesAt`), or none when its `.size-cap.json` is broken: a guide only adds a line to a fix. */
+function guidesOrNone(tree) {
+  try {
+    return guidesAt(tree);
+  } catch (error) {
+    if (error instanceof CannotRun) return {};
+    throw error;
+  }
+}
+
 /**
- * How many breaks of the Size cap `tree` holds: its files over their cap and its marks that break a
- * rule of marks.mjs on their own (ratchet/report.mjs's count). A widened cap is a break only against a
- * merge-base, so one tree holds none.
+ * The breaks of the Size cap on `tree` (ratchet/ratchet.mjs `breaksOf`): its files over their cap and
+ * its marks that break a rule of marks.mjs on their own. A widened cap is a break only against a
+ * merge-base, so one tree holds none. A file's break sits in the file, with its size; a mark's
+ * sits in its `.gitattributes` file, with no size.
  */
 export function breaksOn(tree) {
   const reading = readTree(tree);
-  return [overCapRule(reading, [], {}), ...markRules([])].reduce((sum, rule) => sum + rule.breaks(reading, { bases: [] }).size, 0);
+  const where = (id) => {
+    const file = reading.over.get(id);
+    return file ? { paths: [id], bytes: file.bytes } : { paths: [id.slice(0, id.indexOf(": "))], bytes: 0 };
+  };
+  return breaksOf([overCapRule(reading, [], guidesOrNone(tree)), ...markRules([])], reading, where);
 }
 
 /** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */

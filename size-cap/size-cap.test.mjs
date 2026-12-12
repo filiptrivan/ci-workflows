@@ -326,9 +326,19 @@ test("a call it cannot run stops with exit 2, never a pass", () => {
   assert.deepEqual(run(dir, "--base", "0123456789abcdef0123456789abcdef01234567"), stop("--base 0123456789abcdef0123456789abcdef01234567 names no commit in this repo"));
 });
 
-test("breaksOn counts a tree's files over their cap and its marks that break a rule on their own, as ratchet report counts them", () => {
+test("breaksOn gives a tree's files over their cap and its marks that break a rule on their own, each with its files, size and fix", () => {
   const dir = repo({ ".gitattributes": "a.md size-cap=10,000\n", "a.md": "a\n", "big.md": text(20_001), "small.md": text(20_000) });
   const head = git(dir, "rev-parse", "HEAD");
 
-  assert.equal(breaksOn({ ref: head, name: "HEAD", cwd: dir }), 2);
+  const breaks = breaksOn({ ref: head, name: "HEAD", cwd: dir });
+
+  assert.deepEqual(
+    breaks.map(({ id, paths, bytes }) => ({ id, paths, bytes })),
+    [
+      { id: "big.md", paths: ["big.md"], bytes: 20_001 },
+      { id: "a.md: its mark size-cap=10,000", paths: ["a.md"], bytes: 0 },
+    ],
+  );
+  assert.ok(breaks[0].fix.includes(RECIPES.markdown), "a file's fix is its kind's recipe, as its refusal prints it");
+  assert.equal(breaks[1].fix, BAD_MARK);
 });
