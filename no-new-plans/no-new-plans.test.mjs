@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 import { NEW_PLAN } from "./no-new-plans.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "no-new-plans.mjs");
@@ -64,12 +65,13 @@ function allCalls(dir) {
 
 const PLANS = { "docs/plans/old-plan.md": "old\n", "docs/plans/split-plan.md": "index\n" };
 
-test("a change that adds a plan file is refused, naming the plan, its file, its merge-base value and where its content goes", (t) => {
+test("a change that adds a plan file is refused, naming the plan, its file, its merge-base value and where its content goes, then its Failing item", (t) => {
+  const item = { kind: "file", file: "docs/plans/new-plan", name: "no new plans", message: "a plan of 1 file (docs/plans/new-plan.md)" };
   for (const { status, output } of allCalls(repo(t, PLANS, { "docs/plans/new-plan.md": "new\n" }))) {
     assert.equal(status, 1);
     assert.equal(
       output,
-      `no new plans: docs/plans/new-plan is a plan of 1 file (docs/plans/new-plan.md); on the merge-base: no such plan.\n\n${NEW_PLAN}\n\nno new plans: 1 refusal\n`,
+      `no new plans: docs/plans/new-plan is a plan of 1 file (docs/plans/new-plan.md); on the merge-base: no such plan.\n\n${NEW_PLAN}\n\nno new plans: 1 refusal\n${FAILING_ITEM_PREFIX}${JSON.stringify(item)}\n`,
     );
   }
 });

@@ -126,37 +126,18 @@ function overCapRule(change, bases, guides) {
   };
 }
 
-// The start of a Failing item's line, in the one form a Merge queue reads (the PACMS umbrella's
-// scripts/check-plan/failing-items.mjs).
-export const FAILING_ITEM_PREFIX = "::failing-item::";
-
-/**
- * The Failing item of the refused break `id` of the value `value`: a `file` item of the rule `size
- * cap`. A break's id is its file's path, or the path, `: ` and what of the file breaks the rule (its
- * cap, its mark, an exemption line).
- */
-function itemOf({ id, value }) {
-  const at = id.indexOf(": ");
-  const file = at === -1 ? id : id.slice(0, at);
-  return { kind: "file", file, name: "size cap", message: at === -1 ? value : `${id.slice(at + 2)}: ${value}` };
-}
-
-/**
- * The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`.
- * `out` ends with a Failing item's line for each refusal.
- */
+/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, refused }`. */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);
   const bases = baseTrees.map(readTree);
   const guides = guidesAt(changeTree);
   const judged = judgeTrees([overCapRule(change, bases, guides), ...markRules(bases)], { change, bases });
-  const refused = judged.reduce((sum, { refused: each }) => sum + each.length, 0);
+  const refused = judged.flatMap(({ refused: each }) => each);
   const summary =
-    refused > 0
-      ? `size cap: ${plural(refused, "refusal")}\n`
+    refused.length > 0
+      ? `size cap: ${plural(refused.length, "refusal")}\n`
       : `size cap: no new break against ${against(baseTrees)} (${plural(change.files.size, "file")} judged)\n`;
-  const items = judged.flatMap(({ refused: each }) => each.map((refusal) => `${FAILING_ITEM_PREFIX}${JSON.stringify(itemOf(refusal))}\n`)).join("");
-  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary + items };
+  return { pass: refused.length === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary, refused };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("size cap", process.argv.slice(2), sizeCap);

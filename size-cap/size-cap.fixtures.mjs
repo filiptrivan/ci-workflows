@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { FAILING_ITEM_PREFIX } from "./size-cap.mjs";
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "size-cap.mjs");
 
