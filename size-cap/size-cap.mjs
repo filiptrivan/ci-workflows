@@ -126,6 +126,16 @@ function overCapRule(change, bases, guides) {
   };
 }
 
+/**
+ * How many breaks of the Size cap `tree` holds: its files over their cap and its marks that break a
+ * rule of marks.mjs on their own (ratchet/report.mjs's count). A widened cap is a break only against a
+ * merge-base, so one tree holds none.
+ */
+export function breaksOn(tree) {
+  const reading = readTree(tree);
+  return [overCapRule(reading, [], {}), ...markRules([])].reduce((sum, rule) => sum + rule.breaks(reading, { bases: [] }).size, 0);
+}
+
 /** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);

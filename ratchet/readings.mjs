@@ -12,7 +12,10 @@
 //                                         fully qualified name
 //     files:  { "<test file>": seconds }, where the run gave a time for each file only
 //     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
-//     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
+//     scores: { "<area>": { score, killedOnlyScore } },   each area's Mutation score
+//     gate:   { startedAt, seconds } }    the time of the checks of the Merge group that landed the
+//                                         commit, a copy in each repo it landed; null before
+//                                         pacms-workspace#4741, and from a group whose time is unknown
 //
 // A measured rule reads the reading of the change's merge-base, or the nearest older one on the Base
 // branch (`baseReading`), and `judgeReading` judges the change's run against it.
