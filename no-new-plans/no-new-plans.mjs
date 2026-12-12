@@ -16,7 +16,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
-import { judgeTrees } from "../ratchet/ratchet.mjs";
+import { breaksOf, judgeTrees } from "../ratchet/ratchet.mjs";
 import { pathsUnder } from "../ratchet/trees.mjs";
 
 const PLANS = "docs/plans/";
@@ -46,8 +46,11 @@ const RULE = {
   onBase: () => "no such plan",
 };
 
-/** How many plans `tree` holds: the breaks of No new plans on it (ratchet/report.mjs's count). */
-export const breaksOn = (tree) => plansOf(tree).size;
+/** The breaks of No new plans on `tree` (ratchet/ratchet.mjs `breaksOf`): its plans, each in its files, with no size. */
+export function breaksOn(tree) {
+  const plans = plansOf(tree);
+  return breaksOf([RULE], tree, (id) => ({ paths: plans.get(id), bytes: 0 }));
+}
 
 /** The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
 export function noNewPlans({ change, bases }) {

@@ -25,6 +25,15 @@ export function judgeTrees(rules, { change, bases }) {
 }
 
 /**
+ * The breaks of `rules` on one tree's `reading`. A rule module's `breaksOn(tree)` gives them to
+ * `ratchet report` (report-cli.mjs). Each is `{ id, value, fix, paths, bytes }`. `fix` is the rule's
+ * fix text, as a refusal prints it. `where(id)` gives `{ paths, bytes }`: the files the break sits in,
+ * and its size (0 for none). The Ratchet ticket job ranks a break by them.
+ */
+export const breaksOf = (rules, reading, where) =>
+  rules.flatMap((rule) => [...rule.breaks(reading, { bases: [] })].map(([id, value]) => ({ id, value, fix: rule.fix(id, value), ...where(id) })));
+
+/**
  * The judgment of `rule` on a change: `{ pass, lines, refused, admitted }`.
  *
  * - `rule`: `{ name, fix(id, value), onBase(id), tightens?(id, value), admits?(id, value) }`. `name`
