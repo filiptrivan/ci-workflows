@@ -159,8 +159,8 @@ function rankOf(target, key) {
 
 // What a heading pointer's text and a target are compared as: case, emphasis, strikethrough, code
 // backticks, curly apostrophes and curly double quotes never decide a match. A pointer's text
-// cannot hold a straight double quote, so it quotes a title's own as curly ones (the frozen
-// TODO ledger's `**"Pozovi kurira" is not idempotent`).
+// cannot hold a straight double quote, so it quotes a title's own as curly ones (the frozen task
+// ledger's `**"Pozovi kurira" is not idempotent`).
 function headingKey(text) {
   return text
     .replace(/[`*~]/g, "")
