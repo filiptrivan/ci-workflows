@@ -25,6 +25,16 @@ function bothCalls(dir) {
 
 /* ---------------------------------------------------------------- a break the change brings */
 
+test("each refusal prints a Failing item: the file, the rule size cap and what breaks it; a pass prints none", () => {
+  const dir = repo({}, { "src/orders.ts": text(25_000), "src/stock.ts": text(100) });
+
+  for (const refused of bothCalls(dir)) {
+    assert.deepEqual(refused.items, [{ kind: "file", file: "src/orders.ts", name: "size cap", message: "25,000 bytes = 6,250 tokens (bytes/4)" }]);
+  }
+  const passed = run(repo({}, { "src/stock.ts": text(100) }), "--staged");
+  assert.deepEqual([passed.status, passed.items], [0, []]);
+});
+
 test("a new file over the cap is refused with its size, its merge-base value, the code recipe and the footer", () => {
   const dir = repo({}, { "src/orders.ts": text(25_000) });
 
@@ -309,7 +319,7 @@ test("a repo's .size-cap.json guide prints under its kind's recipe, read from th
 test("a .size-cap.json the check cannot read stops it with exit 2, never a pass", () => {
   const shape = `size cap: .size-cap.json holds ${SETTINGS_SHAPE}, each kind one of code, test, template, markdown, glossary, skill, resident, data\n`;
   for (const settings of ['{ "guides": { "residnet": "a.md" } }', '{ "guides": { "resident": 1 } }', '{ "guide": {} }', '{ "guides": null }', "[]"]) {
-    assert.deepEqual(run(repo({}, { ".size-cap.json": settings }), "--staged"), { status: 2, out: shape }, settings);
+    assert.deepEqual(run(repo({}, { ".size-cap.json": settings }), "--staged"), { status: 2, out: shape, items: [] }, settings);
   }
   const broken = run(repo({ ".size-cap.json": "{ guides" }));
   assert.equal(broken.status, 2);
@@ -318,7 +328,7 @@ test("a .size-cap.json the check cannot read stops it with exit 2, never a pass"
 
 test("a call it cannot run stops with exit 2, never a pass", () => {
   const dir = repo({});
-  const stop = (out) => ({ status: 2, out: `size cap: ${out}\n` });
+  const stop = (out) => ({ status: 2, out: `size cap: ${out}\n`, items: [] });
 
   assert.deepEqual(run(dir, "--stagd"), stop("unknown option --stagd"));
   assert.deepEqual(run(dir, "--base"), stop("--base needs a ref"));

@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
+
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "size-cap.mjs");
 
 export const git = (dir, ...args) =>
@@ -46,7 +48,10 @@ export function commit(dir) {
 
 export function run(dir, ...args) {
   const result = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: "utf8" });
-  return { status: result.status, out: result.stdout + result.stderr };
+  // A Failing item's line is set apart as `items`, so a test of the report reads the report alone.
+  const lines = (result.stdout + result.stderr).split(/(?<=\n)/);
+  const isItem = (line) => line.startsWith(FAILING_ITEM_PREFIX);
+  return { status: result.status, out: lines.filter((line) => !isItem(line)).join(""), items: lines.filter(isItem).map((line) => JSON.parse(line.slice(FAILING_ITEM_PREFIX.length))) };
 }
 
 /** `bytes` bytes of text, in lines. */

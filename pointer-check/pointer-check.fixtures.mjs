@@ -33,6 +33,9 @@ export function git(dir, ...args) {
   return execFileSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).trim();
 }
 
+/** What starts a Failing item's line (pointer-check.mjs). */
+export const FAILING_ITEM_PREFIX = "::failing-item::";
+
 export function check(dir, ...args) {
   return checkWithTmp(undefined, dir, ...args);
 }
@@ -41,6 +44,9 @@ export function check(dir, ...args) {
 export function checkWithTmp(tmp, dir, ...args) {
   const env = tmp ? { ...process.env, TMPDIR: tmp } : process.env;
   const run = spawnSync("node", [CLI, ...args], { cwd: dir, encoding: "utf8", env });
-  const lines = run.stdout.split("\n").filter((line) => line.length > 0 && !line.startsWith("pointer-check:"));
-  return { status: run.status, lines, stdout: run.stdout, stderr: run.stderr };
+  // Each failure's own line; a Failing item's line, for a Merge queue, is set apart as `items`.
+  const all = run.stdout.split("\n");
+  const lines = all.filter((line) => line.length > 0 && !line.startsWith("pointer-check:") && !line.startsWith(FAILING_ITEM_PREFIX));
+  const items = all.filter((line) => line.startsWith(FAILING_ITEM_PREFIX)).map((line) => JSON.parse(line.slice(FAILING_ITEM_PREFIX.length)));
+  return { status: run.status, lines, items, stdout: run.stdout, stderr: run.stderr };
 }

@@ -126,18 +126,18 @@ function overCapRule(change, bases, guides) {
   };
 }
 
-/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
+/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, refused }`. */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);
   const bases = baseTrees.map(readTree);
   const guides = guidesAt(changeTree);
   const judged = judgeTrees([overCapRule(change, bases, guides), ...markRules(bases)], { change, bases });
-  const refused = judged.reduce((sum, { refused: each }) => sum + each.length, 0);
+  const refused = judged.flatMap(({ refused: each }) => each);
   const summary =
-    refused > 0
-      ? `size cap: ${plural(refused, "refusal")}\n`
+    refused.length > 0
+      ? `size cap: ${plural(refused.length, "refusal")}\n`
       : `size cap: no new break against ${against(baseTrees)} (${plural(change.files.size, "file")} judged)\n`;
-  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary };
+  return { pass: refused.length === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary, refused };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("size cap", process.argv.slice(2), sizeCap);
