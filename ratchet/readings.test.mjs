@@ -62,25 +62,33 @@ test("the module reads the newest stored reading of the merge-base's commit, or 
   assert.match(own.line, /\(the merge-base\)/);
 });
 
-test("baseReading walks the merge-base's first-parent line in git, so a reading of a merged-in side branch is never read", (t) => {
+test("baseReading reads the newest reading among all the merge-base's ancestors, so a Base tip that a later merge made a second parent is still read", (t) => {
+  // The shape of history that baseReading's comment names.
   const dir = scratch(t);
   const repo = join(dir, "repo");
-  const run = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, encoding: "utf8" }).trim();
+  let second = 0;
+  const run = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, GIT_COMMITTER_DATE: `2026-12-11T10:00:${String(second++).padStart(2, "0")}Z` },
+    }).trim();
   mkdirSync(repo);
   run("init", "-q", "-b", "main");
   run("commit", "-q", "--allow-empty", "-m", "first");
   const first = run("rev-parse", "HEAD");
-  run("checkout", "-q", "-b", "side");
-  run("commit", "-q", "--allow-empty", "-m", "side");
-  const side = run("rev-parse", "HEAD");
+  run("checkout", "-q", "-b", "origin-tip");
+  run("commit", "-q", "--allow-empty", "-m", "origin's tip");
+  const originTip = run("rev-parse", "HEAD");
   run("checkout", "-q", "main");
-  run("merge", "-q", "--no-ff", "-m", "merge", "side");
+  run("commit", "-q", "--allow-empty", "-m", "a laptop's own commit");
+  run("merge", "-q", "--no-ff", "-m", "Merge remote-tracking branch 'origin/main'", "origin-tip");
   const merge = run("rev-parse", "HEAD");
   const readings = join(dir, "store");
   store(readings, "spiderly", first, { tests: { a: 1 } });
-  store(readings, "spiderly", side, { tests: { a: 2 } });
+  store(readings, "spiderly", originTip, { tests: { a: 2 } });
 
-  assert.equal(baseReading("spiderly", merge, { store: readings, cwd: repo }).commit, first);
+  assert.equal(baseReading("spiderly", merge, { store: readings, cwd: repo }).commit, originTip);
 });
 
 test("a measured rule refuses only the run's new breaks, and each line names the reading's value and commit", (t) => {
