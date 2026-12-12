@@ -46,6 +46,9 @@ const RULE = {
   onBase: () => "no such plan",
 };
 
+/** How many plans `tree` holds: the breaks of No new plans on it (ratchet/report.mjs's count). */
+export const breaksOn = (tree) => plansOf(tree).size;
+
 /** The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
 export function noNewPlans({ change, bases }) {
   const [{ pass, lines, refused }] = judgeTrees([RULE], { change, bases });

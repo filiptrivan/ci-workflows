@@ -325,6 +325,19 @@ base, or the push's previous tip, as `--base`:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
 ```
 
+## Ratchet report
+
+Prints each rule of the **Ratchet module** with its breaks now, by repo, and its count at the end of
+each week, and the gate's median time of each week against its 10 minutes (umbrella ADR 0317). A rule
+whose breaks did not fall for two weeks, and a gate over 10 minutes for two weeks, are Friction
+patterns for the Improvement session. No check fails a run on the gate's time. What it reads, and
+its options: the header of `ratchet/report-cli.mjs`.
+
+```bash
+node ci-workflows/ratchet/report-cli.mjs          # from the umbrella: each repo's origin/HEAD, over 8 weeks
+node ci-workflows/ratchet/report-cli.mjs --json   # the report as data, for the Improvement session
+```
+
 ## No task lists
 
 Fails a commit, or CI, when a repo holds a task list: a file named `todo*.md`, in any case, or a

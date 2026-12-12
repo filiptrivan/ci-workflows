@@ -79,9 +79,9 @@ export function readTree(tree) {
     return isSet(mark["linguist-generated"]) || isSet(mark["linguist-vendored"]) || mark.diff === "unset";
   };
   const big = [...files.values()].filter((file) => file.bytes > file.cap && !exempt(file.path));
-  const blobs = blobsOf(big.map((file) => file.sha));
+  const blobs = blobsOf(big.map((file) => file.sha), tree.cwd);
   const text = big.filter((file, at) => !blobs[at].subarray(0, BINARY_PROBE_BYTES).includes(0));
-  const textOf = (file) => blobsOf([file.sha])[0].toString("utf8");
+  const textOf = (file) => blobsOf([file.sha], tree.cwd)[0].toString("utf8");
   return { tree, files, marks, exempt, over: new Map(text.map((file) => [file.path, file])), text: textOf };
 }
 
@@ -124,6 +124,16 @@ function overCapRule(change, bases, guides) {
       return onBases(bases, path).some((before) => file.cap < before.cap && file.bytes <= before.bytes);
     },
   };
+}
+
+/**
+ * How many breaks of the Size cap `tree` holds: its files over their cap and its marks that break a
+ * rule of marks.mjs on their own (ratchet/report.mjs's count). A widened cap is a break only against a
+ * merge-base, so one tree holds none.
+ */
+export function breaksOn(tree) {
+  const reading = readTree(tree);
+  return [overCapRule(reading, [], {}), ...markRules([])].reduce((sum, rule) => sum + rule.breaks(reading, { bases: [] }).size, 0);
 }
 
 /** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */

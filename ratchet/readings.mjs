@@ -14,11 +14,15 @@
 //     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
 //     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
 //
+// The store also holds the gate's time: one file for each checks run of a Merge group, landed or not,
+// `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds }` (`gatesIn`; ticket
+// pacms-workspace#4741). The queue runs one group at a time, so its start names it.
+//
 // A measured rule reads the reading of the change's merge-base, or the nearest older one on the Base
 // branch (`baseReading`), and `judgeReading` judges the change's run against it.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { judge } from "./ratchet.mjs";
@@ -26,6 +30,9 @@ import { CannotRun } from "./trees.mjs";
 
 /** The store on the Factory box, in the Merge queue's own folder; RATCHET_READINGS_DIR names another. */
 export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? "/var/lib/merge-queue/readings";
+
+/** The folder of the gate's times in a store. */
+export const GATES_FOLDER = "gates";
 
 /** The file of the reading of `commit` of `repo` in `store`. */
 export const readingPath = (store, repo, commit) => join(store, repo, `${commit}.json`);
@@ -47,6 +54,26 @@ function readingAt(path) {
   const reading = JSON.parse(text);
   if (!reading || typeof reading.commit !== "string") throw new Error(`${path} is no reading: it names no commit`);
   return reading;
+}
+
+/**
+ * Each checks run of the Merge queue that `store` holds, `{ at, seconds }`, `at` its start. A store
+ * with no gate's times holds none; a file that is no JSON throws CannotRun.
+ */
+export function gatesIn(store) {
+  const folder = join(store, GATES_FOLDER);
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => {
+      const path = join(folder, name);
+      try {
+        const { startedAt, seconds } = JSON.parse(readFileSync(path, "utf8"));
+        return { at: startedAt, seconds };
+      } catch (error) {
+        throw new CannotRun(`${path} is no gate time: ${error.message}`);
+      }
+    });
 }
 
 /**

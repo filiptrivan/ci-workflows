@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import { BAD_MARK, EXEMPTION_FIX, WIDENED_FIX } from "./marks.mjs";
 import { commit, git, repo, run, sizeLines, stage, text } from "./size-cap.fixtures.mjs";
-import { SETTINGS_SHAPE } from "./size-cap.mjs";
+import { breaksOn, SETTINGS_SHAPE } from "./size-cap.mjs";
 import { FOOTER, RECIPES, SPLIT } from "./size-refusal.mjs";
 
 /** Runs the check on what `dir` stages, then commits it and runs CI's call against HEAD's old tip. */
@@ -324,4 +324,11 @@ test("a call it cannot run stops with exit 2, never a pass", () => {
   assert.deepEqual(run(dir, "--base"), stop("--base needs a ref"));
   assert.deepEqual(run(dir, "--staged", "--base", "HEAD"), stop("--staged and --base each run alone"));
   assert.deepEqual(run(dir, "--base", "0123456789abcdef0123456789abcdef01234567"), stop("--base 0123456789abcdef0123456789abcdef01234567 names no commit in this repo"));
+});
+
+test("breaksOn counts a tree's files over their cap and its marks that break a rule on their own, as ratchet report counts them", () => {
+  const dir = repo({ ".gitattributes": "a.md size-cap=10,000\n", "a.md": "a\n", "big.md": text(20_001), "small.md": text(20_000) });
+  const head = git(dir, "rev-parse", "HEAD");
+
+  assert.equal(breaksOn({ ref: head, name: "HEAD", cwd: dir }), 2);
 });
