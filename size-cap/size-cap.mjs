@@ -39,7 +39,8 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { judgeTrees } from "../ratchet/ratchet.mjs";
-import { attributesOf, blobsOf, CannotRun, changeAndBases, filesOf, textAt } from "../ratchet/trees.mjs";
+import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
+import { attributesOf, blobsOf, CannotRun, filesOf, textAt } from "../ratchet/trees.mjs";
 import { CAP_BYTES, CAP_MARK, capOf, markRules, onBases } from "./marks.mjs";
 import { grouped, RECIPES, sizeFix, sizeOf } from "./size-refusal.mjs";
 
@@ -125,8 +126,6 @@ function overCapRule(change, bases, guides) {
   };
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-
 // The start of a Failing item's line, in the one form a Merge queue reads (the PACMS umbrella's
 // scripts/check-plan/failing-items.mjs).
 export const FAILING_ITEM_PREFIX = "::failing-item::";
@@ -143,8 +142,8 @@ function itemOf({ id, value }) {
 }
 
 /**
- * The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, items }`.
- * `items` holds a Failing item's line for each refusal.
+ * The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`.
+ * `out` ends with a Failing item's line for each refusal.
  */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);
@@ -152,44 +151,12 @@ export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const guides = guidesAt(changeTree);
   const judged = judgeTrees([overCapRule(change, bases, guides), ...markRules(bases)], { change, bases });
   const refused = judged.reduce((sum, { refused: each }) => sum + each.length, 0);
-  const against = baseTrees.length > 0 ? `the merge-base ${baseTrees.map((tree) => tree.name).join(" and ")}` : "no merge-base";
   const summary =
     refused > 0
       ? `size cap: ${plural(refused, "refusal")}\n`
-      : `size cap: no new break against ${against} (${plural(change.files.size, "file")} judged)\n`;
+      : `size cap: no new break against ${against(baseTrees)} (${plural(change.files.size, "file")} judged)\n`;
   const items = judged.flatMap(({ refused: each }) => each.map((refusal) => `${FAILING_ITEM_PREFIX}${JSON.stringify(itemOf(refusal))}\n`)).join("");
-  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary, items };
+  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary + items };
 }
 
-function main(argv) {
-  let staged = false;
-  let base;
-  for (let at = 0; at < argv.length; at++) {
-    if (argv[at] === "--staged") staged = true;
-    else if (argv[at] === "--base") {
-      if (at + 1 === argv.length) {
-        process.stderr.write("size cap: --base needs a ref\n");
-        return 2;
-      }
-      base = argv[++at];
-    } else {
-      process.stderr.write(`size cap: unknown option ${argv[at]}\n`);
-      return 2;
-    }
-  }
-  if (staged && base !== undefined) {
-    process.stderr.write("size cap: --staged and --base each run alone\n");
-    return 2;
-  }
-  try {
-    const { pass, out, items } = sizeCap(changeAndBases({ staged, base }));
-    process.stdout.write(out + items);
-    return pass ? 0 : 1;
-  } catch (error) {
-    if (!(error instanceof CannotRun)) throw error;
-    process.stderr.write(`size cap: ${error.message}\n`);
-    return 2;
-  }
-}
-
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("size cap", process.argv.slice(2), sizeCap);
