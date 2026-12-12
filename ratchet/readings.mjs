@@ -14,8 +14,8 @@
 //     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
 //     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
 //
-// A measured rule reads the reading of the change's merge-base, or the nearest older one on the Base
-// branch (`baseReading`), and `judgeReading` judges the change's run against it.
+// A measured rule reads the reading of the change's merge-base, or the newest one of its ancestors
+// (`baseReading`), and `judgeReading` judges the change's run against it.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -51,7 +51,7 @@ function readingAt(path) {
 
 /**
  * The newest stored reading of `repo` at the first of `commits` that has one: `commits` is the
- * merge-base, then the older Base branch commits, newest first. `{ reading, commit, line }`, `line`
+ * merge-base, then its older ancestors, newest first. `{ reading, commit, line }`, `line`
  * saying which commit's reading it read, or that it read none (`reading` and `commit` null then).
  */
 export function storedReading(store, repo, commits) {
@@ -67,11 +67,17 @@ export function storedReading(store, repo, commits) {
 
 /**
  * The stored reading of `repo` for the merge-base `mergeBase` of the git repo at `cwd`: its own, or
- * the nearest older one on its first-parent line, at most WALK_LIMIT commits back (storedReading's).
+ * the newest one of its ancestors by commit date, at most WALK_LIMIT commits back (storedReading's).
  * It throws CannotRun when git cannot list the commits.
+ *
+ * It reads every ancestor, not the first-parent line alone. A laptop's "Merge remote-tracking branch
+ * 'origin/main'" makes origin's earlier tip the second parent, so origin's main reaches its earlier
+ * tips through second parents: on 2026-12-12 the umbrella's seed reading of 0a4e727dd was 1309
+ * commits back among all ancestors and on no first-parent line. Only the Merge queue writes a
+ * reading, and only of a commit it landed, so each reading found is of an earlier Base branch tip.
  */
 export function baseReading(repo, mergeBase, { store = READINGS_DIR, limit = WALK_LIMIT, cwd = process.cwd() } = {}) {
-  const run = spawnSync("git", ["rev-list", "--first-parent", "-n", String(limit), mergeBase], { cwd, encoding: "utf8" });
+  const run = spawnSync("git", ["rev-list", "-n", String(limit), mergeBase], { cwd, encoding: "utf8" });
   if (run.status !== 0) throw new CannotRun(`git rev-list ${mergeBase}: ${run.stderr.trim()}`);
   return storedReading(store, repo, run.stdout.split("\n").filter(Boolean));
 }
