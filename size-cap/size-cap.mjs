@@ -79,9 +79,9 @@ export function readTree(tree) {
     return isSet(mark["linguist-generated"]) || isSet(mark["linguist-vendored"]) || mark.diff === "unset";
   };
   const big = [...files.values()].filter((file) => file.bytes > file.cap && !exempt(file.path));
-  const blobs = blobsOf(big.map((file) => file.sha));
+  const blobs = blobsOf(big.map((file) => file.sha), tree.cwd);
   const text = big.filter((file, at) => !blobs[at].subarray(0, BINARY_PROBE_BYTES).includes(0));
-  const textOf = (file) => blobsOf([file.sha])[0].toString("utf8");
+  const textOf = (file) => blobsOf([file.sha], tree.cwd)[0].toString("utf8");
   return { tree, files, marks, exempt, over: new Map(text.map((file) => [file.path, file])), text: textOf };
 }
 
