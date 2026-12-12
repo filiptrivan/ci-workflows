@@ -29,6 +29,11 @@
       "command": "node --test size-cap/*.test.mjs"
     },
     {
+      "name": "time cap tests",
+      "fast": false,
+      "command": "node --test time-cap/*.test.mjs"
+    },
+    {
       "name": "no new plans tests",
       "fast": false,
       "command": "node --test no-new-plans/*.test.mjs",

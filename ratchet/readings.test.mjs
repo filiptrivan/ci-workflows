@@ -6,24 +6,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { baseReading, judgeReading, readingPath, storedReading } from "./readings.mjs";
-
-const scratch = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "ratchet-readings-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
-
-const store = (dir, repo, commit, reading) => {
-  const path = readingPath(dir, repo, commit);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ repo, commit, measuredAt: "2026-12-11T10:00:00Z", source: "the Merge queue", tests: {}, files: {}, lanes: {}, scores: {}, ...reading }));
-};
+import { scratch, store } from "./readings.fixtures.mjs";
+import { baseReading, judgeReading, storedReading } from "./readings.mjs";
 
 /** A test's budget rule: a test over 5 s now that was under half of it in the reading. */
 const budget = {
