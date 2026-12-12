@@ -1,79 +1,56 @@
 #!/usr/bin/env node
 // No new plans: a design session ends in ADRs and its spec, so nothing new starts under docs/plans/
-// (umbrella ADR 0154). The plans a repo already holds stay, and may still be edited or split.
+// (umbrella ADR 0154). It is a rule of the Ratchet module (ratchet/ratchet.mjs, spec
+// pacms-workspace#4728). So it refuses only a plan that the change brings. A plan of the merge-base
+// stays, and a change may still edit, split or delete it. A plan deleted and then added back is new.
+// No list of plans lives in a repo: the merge-base holds the known plans.
 //
-//   node no-new-plans.mjs --staged         a pre-commit hook's call: the files the commit adds, and
-//                                          the staged list against HEAD's; in a merge, only its
-//                                          own changes (own-changes/own-changes.mjs)
-//   node no-new-plans.mjs [--base <ref>]   CI's call: every file HEAD tracks under docs/plans/, and
-//                                          its list against <ref>'s, a pull request's base or a
-//                                          push's previous tip
+// A plan is a path under docs/plans/ up to its first `/`, without `.md`: one plan covers a file, the
+// folder a split moved its sections into, and every file in that folder.
 //
-// Exits 1 printing every refusal, 0 otherwise, 2 when it cannot run (git fails, or --base names no
-// commit).
+//   node no-new-plans.mjs --staged | --base <ref> | (no option)
 //
-// The list, `.plans-list` at the repo's root, holds one name per line: a plan's path under
-// docs/plans/ up to its first `/`, without `.md`, so one line covers a plan, the folder a split moved
-// its sections into, and every file in it. A line added fails, so the list only shrinks; a repo with
-// no list holds no allowed plan, except the commit that installs it, whose base has none to compare.
+// What each call judges, and the exit codes: ratchet/cli.mjs.
 
-import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-import { ownChanges, parentLines } from "../own-changes/own-changes.mjs";
+import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
+import { judgeTrees } from "../ratchet/ratchet.mjs";
+import { pathsUnder } from "../ratchet/trees.mjs";
 
-const LIST = ".plans-list";
 const PLANS = "docs/plans/";
 
-const NEW_PLAN =
-  "a new file under docs/plans/. A design session writes no plan: a decision goes in an ADR with its\n" +
-  "rejected options and the numbers behind it, what to build in the spec issue, a reason in a comment\n" +
-  "on its code, and a dated measurement worth reading again in docs/audits/ (umbrella ADR 0154)";
-const ADDED_LINE = `a line added to ${LIST}: the list only shrinks; write an ADR instead (umbrella ADR 0154)`;
+/** The fix text of a refusal. */
+export const NEW_PLAN =
+  "A design session writes no plan: a decision goes in an ADR with its rejected options and the numbers\n" +
+  "behind it, what to build in the spec issue, a reason in a comment on its code, and a dated\n" +
+  "measurement worth reading again in docs/audits/ (umbrella ADR 0154).";
 
-function git(...args) {
-  const { status, stdout, stderr } = spawnSync("git", ["-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
-  return { ok: status === 0, stdout, stderr };
-}
-
-function mustGit(...args) {
-  const { ok, stdout, stderr } = git(...args);
-  if (!ok) {
-    console.error(`no new plans: git ${args.join(" ")} failed: ${stderr.trim()}`);
-    process.exit(2);
+/** The plans of `tree`: a Map from each plan's id, `docs/plans/<name>`, to the files it holds. */
+function plansOf(tree) {
+  const plans = new Map();
+  for (const path of pathsUnder(tree, PLANS)) {
+    const id = PLANS + path.slice(PLANS.length).split("/")[0].replace(/\.md$/, "");
+    plans.set(id, [...(plans.get(id) ?? []), path]);
   }
-  return stdout;
+  return plans;
 }
 
-const lines = (text) => text.split("\n").filter(Boolean);
+/** The rule: its breaks are the plans of a tree. */
+const RULE = {
+  name: "no new plans",
+  kind: "exact",
+  breaks: (tree) => new Map([...plansOf(tree)].map(([id, files]) => [id, `a plan of ${plural(files.length, "file")} (${files.join(", ")})`])),
+  fix: () => NEW_PLAN,
+  onBase: () => "no such plan",
+};
 
-/** The list at `rev` (`git show`'s `<rev>:<path>`, an empty rev being the index), null if it holds none. */
-function listAt(rev) {
-  const { ok, stdout } = git("show", `${rev}:${LIST}`);
-  return ok ? new Set(lines(stdout).map((line) => line.trim())) : null;
+/** The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
+export function noNewPlans({ change, bases }) {
+  const [{ pass, lines, refused }] = judgeTrees([RULE], { change, bases });
+  const summary = pass ? `no new plans: no new plan against ${against(bases)}\n` : `no new plans: ${plural(refused.length, "refusal")}\n`;
+  return { pass, out: lines.map((line) => `${line}\n`).join("") + summary };
 }
 
-const nameOf = (path) => path.slice(PLANS.length).split("/")[0].replace(/\.md$/, "");
-
-function judge(paths, list, baseList) {
-  const refusals = paths.filter((path) => !list?.has(nameOf(path))).map((path) => `${path}: ${NEW_PLAN}`);
-  if (baseList) for (const line of list ?? []) if (!baseList.has(line)) refusals.push(`${LIST}: ${line}: ${ADDED_LINE}`);
-  return refusals;
-}
-
-function refusalsOf(args) {
-  if (args[0] === "--staged") {
-    const run = (gitArgs) => mustGit(...gitArgs);
-    const added = [...ownChanges(run, [PLANS])].filter(([, letter]) => letter === "A").map(([path]) => path);
-    return judge(added, listAt(""), parentLines(run, listAt));
-  }
-  let baseList = null;
-  if (args[0] === "--base") {
-    mustGit("rev-parse", "--verify", "--quiet", `${args[1]}^{commit}`);
-    baseList = listAt(args[1]);
-  }
-  return judge(lines(mustGit("ls-files", "--", PLANS)), listAt("HEAD"), baseList);
-}
-
-const refusals = refusalsOf(process.argv.slice(2));
-for (const refusal of refusals) console.log(refusal);
-process.exit(refusals.length ? 1 : 0);
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("no new plans", process.argv.slice(2), noNewPlans);

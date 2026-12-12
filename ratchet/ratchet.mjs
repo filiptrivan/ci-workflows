@@ -8,7 +8,7 @@
 // the commit that tightens the rule (`judge`'s `tightens`), so no hand edit moves a Ratchet back.
 //
 // The git reads of the merge-base and the change: trees.mjs. A rule's own reads: its own folder
-// (size-cap/size-cap.mjs, the first rule).
+// (size-cap/size-cap.mjs, the first rule, and no-new-plans/no-new-plans.mjs).
 
 /**
  * The judgment of each of `rules` on a change, in order: a rule's `judge` below, given its breaks on
