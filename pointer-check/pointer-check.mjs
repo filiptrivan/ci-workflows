@@ -38,10 +38,10 @@
 //                     --sibling-tree reads sibling <name> at <commit> of its clone, not in its
 //                     checkout: the tree the same change brings (sibling-tree.mjs);
 //                     --clone-at reads the clone at <dir> at <commit> for each sibling whose path
-//                     lands on that clone, so a caller that knows each clone's commit but not the
-//                     repo's sibling names (the Merge queue) gives them all, and a clone no sibling
-//                     lands on is passed over; a --sibling-tree of the same sibling wins. The command
-//                     exits 2 when it cannot read that tree
+//                     resolves to that clone. A caller that knows each clone's commit, but not the
+//                     repo's sibling names, gives every clone (the Merge queue). The check ignores a
+//                     clone that no sibling names. A --sibling-tree of the same sibling wins. The
+//                     command exits 2 when it cannot read that tree
 //   a file and a name  prepare.mjs `runPrePushChecks`, `name` in @pa/shared/x.ts; resolves when
 //                     the file declares, exports or uses the name (file-and-name.mjs). It is
 //                     report-only until the repo's settings turn it on
@@ -105,16 +105,10 @@ function main(argv) {
     else if (argv[i] === "--staged") staged = true;
     else if (argv[i] === "--root") root = argv[++i];
     else if (argv[i] === "--siblings-beside") siblingsBeside = resolve(argv[++i]);
-    else if (argv[i] === "--sibling-tree") {
+    else if (argv[i] === "--sibling-tree" || argv[i] === "--clone-at") {
+      const [trees, pairOf] = argv[i] === "--sibling-tree" ? [siblingTrees, siblingTreeOf] : [cloneTrees, cloneTreeOf];
       try {
-        siblingTrees.set(...siblingTreeOf(argv[++i]));
-      } catch (error) {
-        process.stderr.write(`pointer-check: ${error.message}\n`);
-        return 2;
-      }
-    } else if (argv[i] === "--clone-at") {
-      try {
-        cloneTrees.set(...cloneTreeOf(argv[++i]));
+        trees.set(...pairOf(argv[++i]));
       } catch (error) {
         process.stderr.write(`pointer-check: ${error.message}\n`);
         return 2;

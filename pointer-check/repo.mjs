@@ -165,7 +165,7 @@ export class Repo {
       return this.siblings.get(name);
     }
     if (!this.siblings.has(name)) {
-      const { paths, clone, named, tree } = this.siblingTreeOf(name);
+      const { paths, clone, named, tree } = this.whereSiblingIsRead(name);
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
         const label = named ? `--sibling-tree ${name}=${tree}` : `--clone-at ${clone}=${tree}`;
@@ -185,7 +185,7 @@ export class Repo {
   // `clone` the first of them that holds a clone, and `tree` the tree it is read at, undefined for
   // its checkout: the tree `siblingTrees` names for it (`named` true), else the one `cloneTrees`
   // names for its clone.
-  siblingTreeOf(name) {
+  whereSiblingIsRead(name) {
     const paths = [this.config.siblings[name]].flat();
     const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
     const named = this.siblingTrees.has(name);
@@ -203,7 +203,7 @@ export class Repo {
       }
       this.sibling(name);
     }
-    for (const name of this.siblingNames()) if (this.cloneTrees.size && this.siblingTreeOf(name).tree !== undefined) this.sibling(name);
+    for (const name of this.siblingNames()) if (this.cloneTrees.size && this.whereSiblingIsRead(name).tree !== undefined) this.sibling(name);
   }
 
   siblingNames() {

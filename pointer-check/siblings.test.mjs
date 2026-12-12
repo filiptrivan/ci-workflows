@@ -225,6 +225,7 @@ test("a clone commit that cannot be read stops the check with exit 2, never a pa
   for (const [value, says] of [
     [`${paCms}=${"0".repeat(40)}`, `pa-cms holds no tree ${"0".repeat(40)}`],
     [paCms, "takes <dir>=<commit>"],
+    [`${paCms}-gone=HEAD`, `no directory ${paCms}-gone`],
   ]) {
     const run = check(storefront, "--clone-at", value);
     assert.equal(run.status, 2, `${value}: ${run.stdout}${run.stderr}`);

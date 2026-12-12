@@ -12,21 +12,26 @@ import { existsSync, realpathSync } from "node:fs";
 /** A sibling tree that cannot be read: the run stops, so the command exits 2, never 1. */
 export class SiblingTreeError extends Error {}
 
-/** The `--sibling-tree` value `value`, `<name>=<commit>`, as `[name, commit]`; a value of another form throws. */
-export function siblingTreeOf(value) {
-  const at = value?.indexOf("=") ?? -1;
-  if (at <= 0 || at === value.length - 1) throw new SiblingTreeError(`--sibling-tree takes <name>=<commit>, not ${value ?? "nothing"}`);
+/**
+ * The value `value` of the option `option`, `<key>=<commit>`, as `[key, commit]`. The key ends at
+ * the last `=`, since a commit holds none. A value of another form throws.
+ */
+function pairOf(option, form, value) {
+  const at = value?.lastIndexOf("=") ?? -1;
+  if (at <= 0 || at === value.length - 1) throw new SiblingTreeError(`${option} takes ${form}, not ${value ?? "nothing"}`);
   return [value.slice(0, at), value.slice(at + 1)];
 }
 
+/** The `--sibling-tree` value `value`, `<name>=<commit>`, as `[name, commit]`; a value of another form throws. */
+export const siblingTreeOf = (value) => pairOf("--sibling-tree", "<name>=<commit>", value);
+
 /**
- * The `--clone-at` value `value`, `<dir>=<commit>`, as `[dir, commit]`, `dir` the clone's real path,
- * as a sibling's path is compared with it; a value of another form, or a dir that is not there, throws.
+ * The `--clone-at` value `value`, `<dir>=<commit>`, as `[dir, commit]`. `dir` is the clone's real
+ * path, since the check compares a sibling's real path with it. A value of another form throws, and
+ * so does a dir that is not there.
  */
 export function cloneTreeOf(value) {
-  const at = value?.lastIndexOf("=") ?? -1;
-  if (at <= 0 || at === value.length - 1) throw new SiblingTreeError(`--clone-at takes <dir>=<commit>, not ${value ?? "nothing"}`);
-  const dir = value.slice(0, at);
+  const [dir, commit] = pairOf("--clone-at", "<dir>=<commit>", value);
   if (!existsSync(dir)) throw new SiblingTreeError(`--clone-at ${value}: no directory ${dir}`);
-  return [realpathSync(dir), value.slice(at + 1)];
+  return [realpathSync(dir), commit];
 }
