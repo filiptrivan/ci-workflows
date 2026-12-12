@@ -52,15 +52,15 @@ export function median(values) {
 /**
  * The cap of `lane` of `repo` from `reading` (or null): `{ seconds, why }`, `seconds` null when the
  * lane has no cap yet. With MIN_RUNS or more green runs in `reading.laneRuns[lane]`, about
- * MEDIAN_TIMES their median; else `today` (TODAY_CAPS unless a test names its own).
+ * MEDIAN_TIMES their median; else TODAY_CAPS's.
  */
-export function capOf(repo, lane, reading, { today = TODAY_CAPS } = {}) {
+export function capOf(repo, lane, reading) {
   const runs = reading?.laneRuns?.[lane] ?? [];
   if (runs.length >= MIN_RUNS) {
     const middle = median(runs);
     return { seconds: Math.round(MEDIAN_TIMES * middle), why: `${MEDIAN_TIMES} times the median ${Math.round(middle)} s of its ${runs.length} green runs` };
   }
-  const kept = today[repo]?.[lane] ?? null;
+  const kept = TODAY_CAPS[repo]?.[lane] ?? null;
   const fewer = `its reading holds ${runs.length} of the ${MIN_RUNS} green runs a measured cap needs`;
   return kept === null ? { seconds: null, why: `no cap yet: ${fewer}` } : { seconds: kept, why: `today's cap, since ${fewer}` };
 }
@@ -68,11 +68,13 @@ export function capOf(repo, lane, reading, { today = TODAY_CAPS } = {}) {
 /**
  * The judgment of a green run of `lane` of `repo` that took `seconds`, against `stored` (readings.mjs
  * `storedReading`'s): ratchet.mjs `judge`'s `{ pass, lines, refused }`, each line opening with the
- * lane's checkName, the first saying which reading it read and the cap.
+ * lane's checkName, the first saying which reading it read and the cap. It is not readings.mjs
+ * `judgeReading`, whose measured rule passes with no reading (pacms-workspace#4733): a lane keeps
+ * today's cap with none. It takes ratchet.mjs `judge`'s line format.
  */
-export function judgeTimeCap({ repo, lane, seconds, stored, today = TODAY_CAPS }) {
+export function judgeTimeCap({ repo, lane, seconds, stored }) {
   const name = checkName(lane);
-  const cap = capOf(repo, lane, stored.reading, { today });
+  const cap = capOf(repo, lane, stored.reading);
   const said = `${name}: ${stored.line}; the cap is ${cap.seconds === null ? "none" : `${cap.seconds} s`}, ${cap.why}.\n`;
   const over = cap.seconds !== null && seconds > cap.seconds;
   const rule = {
