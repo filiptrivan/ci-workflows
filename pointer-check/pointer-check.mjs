@@ -3,7 +3,7 @@
 // ambiguously.
 //
 //   node pointer-check.mjs [--root <dir>] [--siblings-beside <checkout>] [--sibling-tree <name>=<commit>]...
-//     [--staged] [--report-only] [path ...]
+//     [--clone-at <dir>=<commit>]... [--staged] [--report-only] [path ...]
 //
 // Prose is every Markdown file, every comment in a code file and each guide in a root
 // `.size-cap.json` (scan.mjs `sizeCapGuides`), minus the exempt set (exempt.mjs). A pointer
@@ -36,7 +36,11 @@
 //                     --siblings-beside reads them beside <checkout> instead, for a copy of it
 //                     (a throwaway worktree at a pinned commit, whose own `..` holds no sibling);
 //                     --sibling-tree reads sibling <name> at <commit> of its clone, not in its
-//                     checkout: the tree the same change brings (sibling-tree.mjs). The command
+//                     checkout: the tree the same change brings (sibling-tree.mjs);
+//                     --clone-at reads the clone at <dir> at <commit> for each sibling whose path
+//                     lands on that clone, so a caller that knows each clone's commit but not the
+//                     repo's sibling names (the Merge queue) gives them all, and a clone no sibling
+//                     lands on is passed over; a --sibling-tree of the same sibling wins. The command
 //                     exits 2 when it cannot read that tree
 //   a file and a name  prepare.mjs `runPrePushChecks`, `name` in @pa/shared/x.ts; resolves when
 //                     the file declares, exports or uses the name (file-and-name.mjs). It is
@@ -77,7 +81,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { check } from "./check.mjs";
-import { SiblingTreeError, siblingTreeOf } from "./sibling-tree.mjs";
+import { cloneTreeOf, SiblingTreeError, siblingTreeOf } from "./sibling-tree.mjs";
 
 import { ownChanges } from "../own-changes/own-changes.mjs";
 
@@ -92,6 +96,7 @@ function main(argv) {
   let root;
   let siblingsBeside;
   const siblingTrees = new Map();
+  const cloneTrees = new Map();
   let staged = false;
   let reportOnly = false;
   const only = [];
@@ -103,6 +108,13 @@ function main(argv) {
     else if (argv[i] === "--sibling-tree") {
       try {
         siblingTrees.set(...siblingTreeOf(argv[++i]));
+      } catch (error) {
+        process.stderr.write(`pointer-check: ${error.message}\n`);
+        return 2;
+      }
+    } else if (argv[i] === "--clone-at") {
+      try {
+        cloneTrees.set(...cloneTreeOf(argv[++i]));
       } catch (error) {
         process.stderr.write(`pointer-check: ${error.message}\n`);
         return 2;
@@ -126,7 +138,7 @@ function main(argv) {
   root = resolve(root ?? execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
   let checked;
   try {
-    checked = check(root, { only, siblingsBeside, siblingTrees });
+    checked = check(root, { only, siblingsBeside, siblingTrees, cloneTrees });
   } catch (error) {
     // A sibling tree that cannot be read stops the run, and is never a failing pointer.
     if (!(error instanceof SiblingTreeError)) throw error;

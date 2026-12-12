@@ -194,3 +194,40 @@ test("with no --siblings-beside, a relative link into the sibling resolves in th
   assert.equal(read.status, 1, read.stdout + read.stderr);
   assert.deepEqual(read.lines, ["README.md:1: `../pa-cms/Backend/Gone.cs` resolves to nothing"]);
 });
+
+test("a clone read at a commit is read so by each sibling name whose path lands on that clone, and a clone no sibling lands on is passed over", () => {
+  const { paCms, merged, storefront } = changeInTwoRepos();
+  writeTree(storefront, {
+    ".pointer-check.jsonc": JSON.stringify({ siblings: { "pa-cms": ["../pa-cms"], backend: ["../pa-cms"] } }),
+    "docs/backend.md": "The backend names it too: backend `Product.Weight`.\n",
+  });
+  git(storefront, "add", "-A");
+  const unlisted = repo({ "README.md": "# Unlisted\n" });
+
+  const read = check(storefront, "--clone-at", `${paCms}=${merged}`, "--clone-at", `${unlisted}=HEAD`);
+
+  assert.equal(read.status, 0, read.stdout + read.stderr);
+  assert.deepEqual(read.lines, []);
+});
+
+test("a sibling tree named by the sibling's name wins over the commit its clone is read at", () => {
+  const { paCms, merged, storefront } = changeInTwoRepos();
+
+  const read = check(storefront, "--clone-at", `${paCms}=${merged}`, "--sibling-tree", "pa-cms=main");
+
+  assert.equal(read.status, 1, read.stdout + read.stderr);
+  assert.deepEqual(read.lines, ["docs/live.md:1: `pa-cms Product.Weight` resolves to nothing"]);
+});
+
+test("a clone commit that cannot be read stops the check with exit 2, never a pass or a failing pointer", () => {
+  const { paCms, storefront } = changeInTwoRepos();
+
+  for (const [value, says] of [
+    [`${paCms}=${"0".repeat(40)}`, `pa-cms holds no tree ${"0".repeat(40)}`],
+    [paCms, "takes <dir>=<commit>"],
+  ]) {
+    const run = check(storefront, "--clone-at", value);
+    assert.equal(run.status, 2, `${value}: ${run.stdout}${run.stderr}`);
+    assert.ok(run.stderr.includes(says), `${value}: ${run.stderr}`);
+  }
+});

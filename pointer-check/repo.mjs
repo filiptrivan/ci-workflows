@@ -3,7 +3,7 @@
 // the names code declares and uses, and ADR numbers. Each index is built on first use. Every read
 // of a file's contents goes through the Repo, so a tree-mode Repo answers as a checkout does.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
@@ -67,12 +67,14 @@ function words(text) {
 
 // One checkout, or one commit of a clone, and what a pointer resolves against in it.
 export class Repo {
-  // `siblingTrees`, by sibling name, the tree each named sibling is read at (sibling-tree.mjs).
-  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
-  constructor(root, siblingsBeside = root, siblingTrees = new Map(), at = undefined) {
+  // `siblingTrees`, by sibling name, the tree each named sibling is read at, and `cloneTrees`, by a
+  // clone's real path, the tree each sibling whose path lands on that clone is read at
+  // (sibling-tree.mjs). `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
+  constructor(root, siblingsBeside = root, { siblingTrees = new Map(), cloneTrees = new Map() } = {}, at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
     this.siblingTrees = siblingTrees;
+    this.cloneTrees = cloneTrees;
     // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
@@ -111,7 +113,7 @@ export class Repo {
   // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
   // `label`: see the Tree constructor (tree.mjs).
   static at(clone, ref, { siblings = new Map(), label } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, label), siblingRefs: siblings });
+    return new Repo(clone, clone, {}, { tree: new Tree(clone, ref, label), siblingRefs: siblings });
   }
 
   static parseConfig(text) {
@@ -163,12 +165,10 @@ export class Repo {
       return this.siblings.get(name);
     }
     if (!this.siblings.has(name)) {
-      const paths = [this.config.siblings[name]].flat();
-      const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
-      const tree = this.siblingTrees.get(name);
+      const { paths, clone, named, tree } = this.siblingTreeOf(name);
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
-        const label = `--sibling-tree ${name}=${tree}`;
+        const label = named ? `--sibling-tree ${name}=${tree}` : `--clone-at ${clone}=${tree}`;
         if (!clone) throw new SiblingTreeError(`${label}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
         try {
           this.siblings.set(name, Repo.at(clone, tree, { label }));
@@ -181,8 +181,21 @@ export class Repo {
     return this.siblings.get(name);
   }
 
-  // Reads each sibling that `siblingTrees` names at its tree, before a run starts. A name that is
-  // no sibling, or a tree that cannot be read, throws a SiblingTreeError.
+  // Where the sibling `name` is read: `{ paths, clone, named, tree }`, `paths` its settings' paths,
+  // `clone` the first of them that holds a clone, and `tree` the tree it is read at, undefined for
+  // its checkout: the tree `siblingTrees` names for it (`named` true), else the one `cloneTrees`
+  // names for its clone.
+  siblingTreeOf(name) {
+    const paths = [this.config.siblings[name]].flat();
+    const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
+    const named = this.siblingTrees.has(name);
+    const tree = named ? this.siblingTrees.get(name) : clone && this.cloneTrees.get(realpathSync(clone));
+    return { paths, clone, named, tree };
+  }
+
+  // Reads each sibling that `siblingTrees` names, or whose clone `cloneTrees` names, at its tree,
+  // before a run starts. A name that is no sibling, or a tree that cannot be read, throws a
+  // SiblingTreeError.
   readSiblingTrees() {
     for (const name of this.siblingTrees.keys()) {
       if (!Object.hasOwn(this.config.siblings, name)) {
@@ -190,6 +203,7 @@ export class Repo {
       }
       this.sibling(name);
     }
+    for (const name of this.siblingNames()) if (this.cloneTrees.size && this.siblingTreeOf(name).tree !== undefined) this.sibling(name);
   }
 
   siblingNames() {
