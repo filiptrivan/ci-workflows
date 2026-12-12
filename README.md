@@ -295,9 +295,8 @@ Its tests: `node --test consumer-types/consumer-types.test.mjs`.
 
 Fails a commit, or a push, when a Test cleanup area's score in `mutation-scores/<area>.json` falls
 below the stored reading of the Base branch. It is a measured rule of the **Ratchet module**
-(`ratchet/readings.mjs`): only the Merge queue writes the reading. A fall passes only when a commit
-of the change has a `Ratchet-back: <reason>` trailer and its diff changes or deletes a test. With no
-stored reading, as on a laptop or in GitHub's CI, it passes and says so. What a fall is, and each mode:
+(`ratchet/readings.mjs`): only the Merge queue writes the reading. With no stored reading, as on a laptop
+or in GitHub's CI, it passes and says so. When a fall passes, what a fall is, and each mode:
 the header of `mutation-score/mutation-score.mjs`.
 
 ```bash

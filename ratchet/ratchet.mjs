@@ -41,17 +41,18 @@ export function judgeTrees(rules, { change, bases }) {
  */
 export function judge(rule, { bases, change }) {
   const known = (id) => bases.some((breaks) => breaks.has(id));
+  const why = (id, value) => (rule.tightens?.(id, value) === true ? "this change tightens the rule" : (rule.admits?.(id, value) ?? null));
   const fresh = [...change]
     .filter(([id]) => !known(id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, value]) => ({ id, value, onBase: rule.onBase(id) }));
-  const why = ({ id, value }) => (rule.tightens?.(id, value) === true ? "this change tightens the rule" : (rule.admits?.(id, value) ?? null));
-  const admitted = fresh.filter((each) => why(each) !== null);
-  const refused = fresh.filter((each) => !admitted.includes(each));
+    .map(([id, value]) => ({ id, value, onBase: rule.onBase(id), why: why(id, value) }));
   const header = ({ id, value, onBase }) => `${rule.name}: ${id} is ${value}; on the merge-base: ${onBase}.`;
   const lines = [
-    ...refused.map((each) => `${header(each)}\n\n${rule.fix(each.id, each.value)}\n`),
-    ...admitted.map((each) => `${header(each)} Admitted: ${why(each)}.\n`),
+    ...fresh.filter(({ why }) => why === null).map((each) => `${header(each)}\n\n${rule.fix(each.id, each.value)}\n`),
+    ...fresh.filter(({ why }) => why !== null).map((each) => `${header(each)} Admitted: ${each.why}.\n`),
   ];
+  const strip = ({ id, value, onBase }) => ({ id, value, onBase });
+  const refused = fresh.filter(({ why }) => why === null).map(strip);
+  const admitted = fresh.filter(({ why }) => why !== null).map(strip);
   return { pass: refused.length === 0, lines, refused, admitted };
 }

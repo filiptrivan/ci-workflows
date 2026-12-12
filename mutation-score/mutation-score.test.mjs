@@ -96,32 +96,60 @@ test("a fall with the trailer and no test change is refused, and the refusal say
   }
 });
 
-test("a deleted area falls to no score, a held or raised score passes, and with no stored reading the check passes and says so", (t) => {
-  const [deleted] = bothCalls(repo(t, { "mutation-scores/stock.json": null }), "chore: no area\n");
-  assert.equal(deleted.status, 1, deleted.output);
-  assert.match(deleted.output, /stock is no score; on the merge-base: 60 %/);
+test("a deleted area falls to no score", (t) => {
+  for (const { status, output } of bothCalls(repo(t, { "mutation-scores/stock.json": null }), "chore: no area\n")) {
+    assert.equal(status, 1, output);
+    assert.match(output, /stock is no score; on the merge-base: 60 %/);
+  }
+});
 
+test("a held or raised score passes", (t) => {
   for (const { status, output } of bothCalls(repo(t, { "mutation-scores/stock.json": area(71, 66) }), "test: raise the score\n")) {
     assert.equal(status, 0, output);
     assert.match(output, /mutation score: no score fell against/);
   }
+});
 
-  const noReading = repo(t, { "mutation-scores/stock.json": area(10, 5) });
-  const { status, output } = run({ ...noReading, store: join(noReading.dir, "no-store") }, "--base", noReading.base);
+test("with no stored reading, the check passes and says so", (t) => {
+  const at = repo(t, { "mutation-scores/stock.json": area(10, 5) });
+  const { status, output } = run({ ...at, store: join(at.dir, "no-store") }, "--base", at.base);
   assert.equal(status, 0, output);
   assert.match(output, /read no umbrella reading: the store .* holds none for .* It passes\./);
 });
 
-test("a hand-written score falls on any lower number; a measured run's lower score falls only with a lower killed-only score or a newly surviving Mutant", () => {
-  const stored = { reading: { scores: { stock: { score: 60, killedOnlyScore: 55 } } }, commit: "a".repeat(40), line: "read a reading" };
-  const judged = (now) => judgeScores({ stored, scores: { stock: now } }).pass;
+test("a trailer admits only the fall of its own commit: a later commit that lowers the score is refused", (t) => {
+  const at = repo(t, { "src/stock.test.mjs": null, "mutation-scores/stock.json": area(58, 55) });
+  git(at.dir, "commit", "-q", "--no-verify", "-m", TRAILED);
+  stage(at.dir, { "mutation-scores/stock.json": area(40, 35) });
+  git(at.dir, "commit", "-q", "--no-verify", "-m", "chore: lower it more\n");
 
-  assert.equal(judged({ score: 61, killedOnlyScore: 54 }), false);
-  assert.equal(judged({ score: 58, killedOnlyScore: 56, newlySurvived: 0 }), true);
-  assert.equal(judged({ score: 58, killedOnlyScore: 56, newlySurvived: 1 }), false);
-  assert.equal(judged({ score: 58, killedOnlyScore: 54, newlySurvived: 0 }), false);
-  assert.equal(judged({ score: null, killedOnlyScore: null, newlySurvived: 0 }), true);
+  const { status, output } = run(at, "--base", at.base);
+
+  assert.equal(status, 1, output);
+  assert.match(output, /stock is 40 % \(killed only 35 %\); on the merge-base: 60 %/);
 });
+
+test("a fall with no trailer stays refused when a later commit with the trailer lowers the score more", (t) => {
+  const at = repo(t, { "mutation-scores/stock.json": area(58, 55) });
+  git(at.dir, "commit", "-q", "--no-verify", "-m", "chore: lower it\n");
+  stage(at.dir, { "src/stock.test.mjs": null, "mutation-scores/stock.json": area(40, 35) });
+  git(at.dir, "commit", "-q", "--no-verify", "-m", TRAILED);
+
+  assert.equal(run(at, "--base", at.base).status, 1);
+});
+
+for (const [rule, now, pass] of [
+  ["a hand-written lower killed-only score falls, whatever the score", { score: 61, killedOnlyScore: 54 }, false],
+  ["a measured lower score with a higher killed-only score is the box's load", { score: 58, killedOnlyScore: 56, newlySurvived: 0 }, true],
+  ["a measured lower score with a newly surviving Mutant falls", { score: 58, killedOnlyScore: 56, newlySurvived: 1 }, false],
+  ["a measured lower score with a lower killed-only score falls", { score: 58, killedOnlyScore: 54, newlySurvived: 0 }, false],
+  ["a measured run with no Mutant does not fall", { score: null, killedOnlyScore: null, newlySurvived: 0 }, true],
+]) {
+  test(rule, () => {
+    const stored = { reading: { scores: { stock: { score: 60, killedOnlyScore: 55 } } }, commit: "a".repeat(40), line: "read a reading" };
+    assert.equal(judgeScores({ stored, scores: { stock: now } }).pass, pass);
+  });
+}
 
 test("a trailer counts only in the message's last paragraph, with a reason", () => {
   assert.equal(ratchetBackOf("fix: x\n\nratchet-back: the test was wrong\n"), "the test was wrong");

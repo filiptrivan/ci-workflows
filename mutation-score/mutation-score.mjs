@@ -2,9 +2,14 @@
 // The Mutation score: a measured rule of the Ratchet module (ratchet/readings.mjs; spec
 // pacms-workspace#4728, ticket pacms-workspace#4740; umbrella ADR 0317 decision 5). Each Test cleanup
 // area's score is judged against the stored reading of the Base branch, which only the Merge queue
-// writes. A score that falls is a break. A fall passes only when a commit of the change has a
-// `Ratchet-back: <reason>` trailer and its diff changes or deletes a test: a review that deletes a bad
-// test lands, and nothing else lowers a score.
+// writes. A score that falls is a break. A fall passes only when the commit that changes the area's
+// score file has a `Ratchet-back: <reason>` trailer and its diff changes or deletes a test: a review
+// that deletes a bad test lands, and nothing else lowers a score. One trailer never lowers the score
+// that another commit lowered. A test of any area counts: a JavaScript area names no tests, so no test
+// maps to one area.
+//
+// The Mutation hold (umbrella ADR 0246) stops only the measured runs. This check reads no measured
+// score, only the scores a tree holds, so the hold changes nothing here.
 //
 // The scores it judges come from two places:
 // - A change's tree: each `mutation-scores/<area>.json` with a `score`, the scores an area ticket
@@ -26,6 +31,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { plural } from "../ratchet/cli.mjs";
+import { ownChanges } from "../own-changes/own-changes.mjs";
 import { baseReading, judgeReading } from "../ratchet/readings.mjs";
 import { CannotRun, changeAndBases, git, pathsUnder, textAt } from "../ratchet/trees.mjs";
 
@@ -68,25 +74,40 @@ export function ratchetBackOf(message) {
   return reason ? reason : null;
 }
 
-/** git's statuses that change or delete a file: not A, an added file. */
-const CHANGES = /^[MDRT]/;
+/** git's letters that change or delete a file: not A, an added file. */
+const CHANGES = /^[MDT]/;
+
+/** The score file of `area`. */
+export const scoreFile = (area) => `${SCORES}${area}.json`;
 
 /**
- * What lets a fall pass in `commits`, each `{ sha, message, changed }` (`changed`: `{ status, path }`
- * each, git's `--name-status`): `{ admitted, trailered }`. `admitted` is the first commit with a
- * `Ratchet-back:` trailer whose diff changes or deletes a test, as `{ sha, reason, test }`, or null.
- * `trailered` is each commit with the trailer and no such test, for the refusal's words.
+ * What lets the fall of `area` from `then` (its stored score) pass in `commits`, oldest first, each
+ * `{ sha, message, changed, scores }`: `changed` holds `{ status, path }` each, git's letters with no
+ * renames, and `scores` the scores of the commit's tree (scoresOf's). Each commit that changes the
+ * area's score file and lowers it is one step of the fall. `{ admitted, trailered }`: `admitted` is
+ * the last step, as `{ sha, reason, test }`, when every step has a `Ratchet-back:` trailer and changes
+ * or deletes a test; else null. `trailered` is each step with the trailer and no such test, for the
+ * refusal's words.
  */
-export function ratchetBack(commits) {
+export function ratchetBack(commits, area, then) {
   const trailered = [];
-  for (const { sha, message, changed } of commits) {
+  let before = then;
+  let admitted = null;
+  for (const { sha, message, changed, scores } of commits) {
+    if (!changed.some(({ path }) => path === scoreFile(area))) continue;
+    const now = scores[area] ?? { score: null, killedOnlyScore: null };
+    const step = fell(now, before);
+    before = now;
+    if (!step) continue;
     const reason = ratchetBackOf(message);
-    if (!reason) continue;
     const test = changed.find(({ status, path }) => CHANGES.test(status) && isTestPath(path))?.path;
-    if (test) return { admitted: { sha, reason, test }, trailered };
-    trailered.push(sha);
+    if (!reason || !test) {
+      if (reason) trailered.push(sha);
+      return { admitted: null, trailered };
+    }
+    admitted = { sha, reason, test };
   }
-  return { admitted: null, trailered };
+  return { admitted, trailered };
 }
 
 /**
@@ -108,7 +129,7 @@ export function fell(now, then) {
 /** A score in words: `61.2 % (killed only 58 %)`, or `no score`. */
 export const scoreWords = (score) => (typeof score?.score === "number" ? `${score.score} % (killed only ${score.killedOnlyScore ?? "no"} %)` : "no score");
 
-/** The fix text of a fall, `trailered` the commits whose trailer counted for nothing (ratchetBack's). */
+/** The fix text of a fall, `trailered` the commits that change its score file and whose trailer counted for nothing (ratchetBack's). */
 export function fixText(trailered) {
   const why = trailered.length
     ? `\nThe ${TRAILER}: trailer of ${trailered.map((sha) => sha.slice(0, 12)).join(", ")} does not count: that commit changes or deletes no test.\n`
@@ -116,7 +137,8 @@ export function fixText(trailered) {
   return (
     "A Mutation score falls only when a test goes or changes on purpose (umbrella ADR 0317 decision 5).\n" +
     "Raise the score back: write the tests that kill the Mutants your change lets survive, and keep the\n" +
-    `score. Or, when your change deletes or changes a bad test, give that commit the trailer\n` +
+    "score. Or, when your change deletes or changes a bad test, give the commit that changes both\n" +
+    "that test and the area's score file the trailer\n" +
     `\`${TRAILER}: <why the test goes>\`.` +
     why
   );
@@ -128,14 +150,16 @@ export function fixText(trailered) {
  * (ratchetBack's): `{ pass, lines, refused, admitted }`, as readings.mjs `judgeReading` gives it.
  */
 export function judgeScores({ stored, scores, commits = [] }) {
-  const { admitted, trailered } = ratchetBack(commits);
   const rule = {
     name: NAME,
     kind: "measured",
     breaks: (run, reading) => new Map(Object.entries(run).filter(([area, now]) => fell(now, reading.scores?.[area])).map(([area, now]) => [area, scoreWords(now)])),
     onBase: (area, reading) => scoreWords(reading.scores?.[area]),
-    admits: () => (admitted ? `${admitted.sha.slice(0, 12)} has the trailer ${TRAILER}: ${admitted.reason}, and changes or deletes the test ${admitted.test}` : null),
-    fix: () => fixText(trailered),
+    admits: (area) => {
+      const { admitted } = ratchetBack(commits, area, stored.reading.scores?.[area]);
+      return admitted ? `${admitted.sha.slice(0, 12)} has the trailer ${TRAILER}: ${admitted.reason}, and changes or deletes the test ${admitted.test}` : null;
+    },
+    fix: (area) => fixText(ratchetBack(commits, area, stored.reading.scores?.[area]).trailered),
   };
   return judgeReading(rule, { stored, run: scores });
 }
@@ -157,33 +181,37 @@ export function scoresOf(tree) {
   return scores;
 }
 
-/** The changed paths of git's `--name-status -z` output: `{ status, path }` each, a rename's old path. */
-function namesAndStatuses(buffer) {
-  const fields = buffer.toString("utf8").split("\0").filter(Boolean);
+const gitText = (args) => git(args).toString("utf8");
+
+/** The changed paths of git's `--name-status -z --no-renames` output: `{ status, path }` each. */
+function namesAndStatuses(text) {
+  const fields = text.split("\0").filter(Boolean);
   const changed = [];
-  for (let at = 0; at < fields.length; at++) {
-    const status = fields[at];
-    // A rename or a copy names two paths: the old one first.
-    changed.push({ status, path: fields[++at] });
-    if (/^[RC]/.test(status)) at++;
-  }
+  for (let at = 0; at + 1 < fields.length; at += 2) changed.push({ status: fields[at], path: fields[at + 1] });
   return changed;
 }
 
-/** The commits of the change in `{ change, bases }` (trees.mjs `changeAndBases`), ratchetBack's shape; `message` the index's message. */
+/**
+ * The commits of the change in `{ change, bases }` (trees.mjs `changeAndBases`), oldest first, in
+ * ratchetBack's shape; `message` the index's message. The index's own changes are own-changes.mjs's: in a merge, only what
+ * neither parent holds. With no rename detection, a renamed test shows as deleted, which counts.
+ */
 function commitsOf({ change, bases }, message) {
-  const base = bases[0]?.ref;
   if (change.ref === null) {
-    const changed = base ? namesAndStatuses(git(["diff", "--cached", "--name-status", "-z", "-M", base])) : [];
-    return [{ sha: "the commit being written", message, changed }];
+    const changed = [...ownChanges(gitText)].map(([path, status]) => ({ status, path }));
+    return [{ sha: "the commit being written", message, changed, scores: scoresOf(change) }];
   }
+  const base = bases[0]?.ref;
   const range = base ? [`${base}..${change.ref}`] : [change.ref];
-  const shas = git(["rev-list", ...range]).toString("utf8").split("\n").filter(Boolean);
-  return shas.map((sha) => ({
-    sha,
-    message: git(["log", "-1", "--format=%B", sha]).toString("utf8"),
-    changed: namesAndStatuses(git(["diff-tree", "-r", "--root", "--no-commit-id", "--name-status", "-z", "-M", sha])),
-  }));
+  return gitText(["rev-list", ...range])
+    .split("\n")
+    .filter(Boolean)
+    .reverse()
+    .map((sha) => {
+      const changed = namesAndStatuses(gitText(["diff-tree", "-r", "--root", "--no-commit-id", "--name-status", "-z", "--no-renames", sha]));
+      const scores = changed.some(({ path }) => path.startsWith(SCORES)) ? scoresOf({ ref: sha, name: sha.slice(0, 12) }) : {};
+      return { sha, message: gitText(["log", "-1", "--format=%B", sha]), changed, scores };
+    });
 }
 
 /**
