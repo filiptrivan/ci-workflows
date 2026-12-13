@@ -52,11 +52,11 @@ export function breaksOn(tree) {
   return breaksOf([RULE], tree, (id) => ({ paths: plans.get(id), bytes: 0 }));
 }
 
-/** The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
+/** The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, refused }`. */
 export function noNewPlans({ change, bases }) {
   const [{ pass, lines, refused }] = judgeTrees([RULE], { change, bases });
   const summary = pass ? `no new plans: no new plan against ${against(bases)}\n` : `no new plans: ${plural(refused.length, "refusal")}\n`;
-  return { pass, out: lines.map((line) => `${line}\n`).join("") + summary };
+  return { pass, out: lines.map((line) => `${line}\n`).join("") + summary, refused };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("no new plans", process.argv.slice(2), noNewPlans);
