@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Runs a Pre-push check's command and prints its Failing items (the PACMS umbrella's ADR
-// 0320 decision 4: a check is judged by its failing items). It prints the command's output as it
-// comes, and on a red, one Failing item line for each item that output or its TRX files name
+// Runs a Pre-push check's command and prints its Failing items (the PACMS umbrella's ADR 0320
+// decision 4: a check is judged by its failing items). It passes the command's output on as it
+// comes. On a red, it then prints one line for each item of that output or its TRX files
 // (readers.mjs). It exits with the command's exit code.
 //
 //   node "$CI_WORKFLOWS/failing-items/run.mjs" [--turbo] [--karma <folder>] [--trx <folder>] -- <command> [<argument>…]

@@ -82,10 +82,19 @@ test("a Karma failure gives a test item in the Karma project's folder, and only 
   assert.deepEqual(itemsOf(lines), []);
 });
 
-test("a line already in the form is read as it is, and a broken one is dropped", () => {
+test("a line already in the form is read as it is, and a broken one or one off the form is dropped", () => {
   const item = { kind: "file", file: "apps/rs/content/a.mdx", name: "mdx dashes", line: 3 };
+  const offTheForm = [
+    { kind: "lint", file: "a.ts", name: "x" },
+    { kind: "file", name: "x" },
+    { kind: "check", file: "a.ts", name: "x" },
+    { kind: "test", file: "a.ts", name: "" },
+    { kind: "file", file: "a.ts", name: "x", line: 0 },
+    { kind: "file", file: "a.ts", name: "x", message: 3 },
+  ];
+  const lines = [item, ...offTheForm].map((each) => `${FAILING_ITEM_PREFIX}${JSON.stringify(each)}`);
 
-  assert.deepEqual(itemsOf([`${FAILING_ITEM_PREFIX}${JSON.stringify(item)}`, `${FAILING_ITEM_PREFIX}{"kind":`]), [item]);
+  assert.deepEqual(itemsOf([...lines, `${FAILING_ITEM_PREFIX}{"kind":`]), [item]);
 });
 
 const TRX = `<?xml version="1.0" encoding="utf-8"?>

@@ -1,26 +1,23 @@
-// The Failing items a test or build tool's own output names, for a Pre-push check whose tool
-// prints no Failing item itself (run.mjs reads them). The form is the PACMS umbrella's
-// scripts/check-plan/failing-items.mjs:
-//
-//   ::failing-item::{"kind":"test","file":"apps/rs/a.test.ts","name":"group > case"}
-//
-// A line is read for one of these, after its colour codes go:
+// The Failing items that the output of a test or build tool names. run.mjs reads them for a Pre-push
+// check whose tool prints no Failing item itself. The form is the PACMS umbrella's
+// scripts/check-plan/failing-items.mjs. A line is read for one of these, after its colour codes go:
 //   compiler  an MSBuild or tsc error, `file(line,col): error CS0103: …`, or tsc's pretty
 //             `file:line:col - error TS2322: …` (as `ng test` prints it): `file` and its code
 //   file      an ESLint finding in its stylish form, a file line then `  line:col  error  … rule`:
 //             `file` and its rule
 //   test      a vitest failure, ` FAIL  |project| file > group > case`; a test file that failed
 //             outside any test, ` FAIL  file [ file ]`, is a `file` item named `vitest`
-//   test      a Karma failure, `<browser> (<platform>) <suites and case> FAILED`, only when the run
-//             names the Karma project's folder: Karma names no test file, so `file` is that folder
+//   test      a Karma failure, `<browser> (<platform>) <suites and case> FAILED`. Karma names no
+//             test file, so `file` is the Karma project's folder, which the run must name
 //   any       a line already in the form, which a program of the check printed itself
 // A .NET test fails in a TRX file, not in the output: trxItems reads it. Each item's file is a path
 // from the checked repo's root.
 
 import { isAbsolute, relative, resolve } from "node:path";
 
-/** What starts each Failing item's line. */
-export const FAILING_ITEM_PREFIX = "::failing-item::";
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
+
+export { FAILING_ITEM_PREFIX };
 
 /** The line that prints `item`. */
 export const failingItemLine = (item) => `${FAILING_ITEM_PREFIX}${JSON.stringify(item)}`;
@@ -42,11 +39,25 @@ const KARMA_TEST = /^\S.*? \([^)]*\) (?<name>.+) FAILED$/;
 /** `file` as a path from `root`, given from the folder `base` or as an absolute path. */
 const fromRoot = (root, base, file) => relative(root, isAbsolute(file) ? file : resolve(base, file));
 
-/** An item line's item when it has a kind and a name, else null. */
+const KINDS = ["test", "pointer", "file", "compiler", "check"];
+const isText = (value) => typeof value === "string" && value !== "";
+
+/**
+ * Whether `item` is of the form, by the rules of the umbrella's failing-items.mjs `problemOf`. The
+ * umbrella's reader judges a check with a broken item line as one that named no item. So run.mjs
+ * passes on only the items that reader reads.
+ */
+const ofTheForm = (item) =>
+  typeof item === "object" && item !== null && !Array.isArray(item) && KINDS.includes(item.kind) && isText(item.name) &&
+  (item.kind === "check" ? !("file" in item) : isText(item.file)) &&
+  (!("line" in item) || (Number.isInteger(item.line) && item.line > 0)) &&
+  (!("message" in item) || typeof item.message === "string");
+
+/** An item line's item when it is of the form, else null. */
 function printedItem(text) {
   try {
     const item = JSON.parse(text);
-    return item && typeof item.kind === "string" && typeof item.name === "string" ? item : null;
+    return ofTheForm(item) ? item : null;
   } catch {
     return null;
   }
