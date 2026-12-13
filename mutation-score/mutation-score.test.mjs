@@ -82,6 +82,13 @@ test("a fall with no trailer is refused", (t) => {
   }
 });
 
+test("a refused fall prints its area's score file as a Failing item, in the form a Merge queue reads", (t) => {
+  for (const { output } of bothCalls(repo(t, { "mutation-scores/stock.json": area(58, 55) }), "chore: a lower score\n")) {
+    const items = output.split("\n").filter((line) => line.startsWith("::failing-item::"));
+    assert.deepEqual(items.map((line) => JSON.parse(line.slice("::failing-item::".length))), [{ kind: "file", file: "mutation-scores/stock.json", name: "mutation score", message: "58 % (killed only 55 %)" }]);
+  }
+});
+
 test("a fall with a Ratchet-back trailer and a diff that deletes a test passes", (t) => {
   for (const { status, output } of bothCalls(repo(t, { "mutation-scores/stock.json": area(52, 50), "src/stock.test.mjs": null }), TRAILED)) {
     assert.equal(status, 0, output);
