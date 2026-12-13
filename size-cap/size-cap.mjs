@@ -38,7 +38,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { judgeTrees } from "../ratchet/ratchet.mjs";
+import { breaksOf, judgeTrees } from "../ratchet/ratchet.mjs";
 import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
 import { attributesOf, blobsOf, CannotRun, filesOf, textAt } from "../ratchet/trees.mjs";
 import { CAP_BYTES, CAP_MARK, capOf, markRules, onBases } from "./marks.mjs";
@@ -79,9 +79,9 @@ export function readTree(tree) {
     return isSet(mark["linguist-generated"]) || isSet(mark["linguist-vendored"]) || mark.diff === "unset";
   };
   const big = [...files.values()].filter((file) => file.bytes > file.cap && !exempt(file.path));
-  const blobs = blobsOf(big.map((file) => file.sha));
+  const blobs = blobsOf(big.map((file) => file.sha), tree.cwd);
   const text = big.filter((file, at) => !blobs[at].subarray(0, BINARY_PROBE_BYTES).includes(0));
-  const textOf = (file) => blobsOf([file.sha])[0].toString("utf8");
+  const textOf = (file) => blobsOf([file.sha], tree.cwd)[0].toString("utf8");
   return { tree, files, marks, exempt, over: new Map(text.map((file) => [file.path, file])), text: textOf };
 }
 
@@ -124,6 +124,32 @@ function overCapRule(change, bases, guides) {
       return onBases(bases, path).some((before) => file.cap < before.cap && file.bytes <= before.bytes);
     },
   };
+}
+
+/** The guides of `tree` (`guidesAt`), or none when its `.size-cap.json` is broken: a guide only adds a line to a fix. */
+function guidesOrNone(tree) {
+  try {
+    return guidesAt(tree);
+  } catch (error) {
+    if (error instanceof CannotRun) return {};
+    throw error;
+  }
+}
+
+/**
+ * The breaks of the Size cap on `tree` (ratchet/ratchet.mjs `breaksOf`): its files over their cap and
+ * its marks that break a rule of marks.mjs on their own. A widened cap is a break only against a
+ * merge-base, so one tree holds none. A file's break sits in the file, with its size. A mark's break
+ * has no size. It sits in the file that its id names before ": ": the `.gitattributes` file of an
+ * exemption line, or the marked file of a `size-cap` mark (marks.mjs builds each id so).
+ */
+export function breaksOn(tree) {
+  const reading = readTree(tree);
+  const where = (id) => {
+    const file = reading.over.get(id);
+    return file ? { paths: [id], bytes: file.bytes } : { paths: [id.slice(0, id.indexOf(": "))], bytes: 0 };
+  };
+  return breaksOf([overCapRule(reading, [], guidesOrNone(tree)), ...markRules([])], reading, where);
 }
 
 /** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */

@@ -1,8 +1,9 @@
 // The git reads of the Ratchet module (ratchet.mjs): which tree is the change and which are its
 // merge-bases, and what a rule reads of a tree (its files, their sizes, their marks, a file's text).
 //
-// A tree is `{ ref, name }`: `ref` a commit, or null for the index, which a pre-commit hook judges.
-// `name` says the tree in a line ("HEAD", a short sha, "the index").
+// A tree is `{ ref, name, cwd? }`: `ref` a commit, or null for the index, which a pre-commit hook judges.
+// `name` says the tree in a line ("HEAD", a short sha, "the index"). `cwd` is the folder of its repo,
+// the process's folder when it has none (ratchet report reads several repos in one process).
 //
 //   --staged          the change is the index; its merge-bases are the commit's parents: HEAD, and in
 //                     a merge each commit MERGE_HEAD names (own-changes/own-changes.mjs).
@@ -22,9 +23,10 @@ export class CannotRun extends Error {}
  * repo's own `.gitattributes`, so a person's global attributes file and the system's are not read; a
  * clone's `.git/info/attributes` still is, since git has no switch for it.
  */
-export function git(args, input) {
+export function git(args, input, cwd) {
   const run = spawnSync("git", ["-c", "core.quotePath=false", "-c", "core.attributesFile=/dev/null", ...args], {
     input,
+    cwd,
     maxBuffer: 2 ** 30,
     env: { ...process.env, GIT_ATTR_NOSYSTEM: "1" },
   });
@@ -75,14 +77,14 @@ const REGULAR = /^100[0-7]{3}$/;
  */
 export function filesOf(tree) {
   const [args, shaAt] = tree.ref === null ? [["ls-files", "-s", "-z"], 1] : [["ls-tree", "-r", "-z", tree.ref], 2];
-  const files = nulSeparated(git(args)).flatMap((entry) => {
+  const files = nulSeparated(git(args, undefined, tree.cwd)).flatMap((entry) => {
     const tab = entry.indexOf("\t");
     const fields = entry.slice(0, tab).split(" ");
     const committed = tree.ref !== null || fields[2] === "0";
     return REGULAR.test(fields[0]) && committed ? [{ path: entry.slice(tab + 1), sha: fields[shaAt] }] : [];
   });
   if (files.length === 0) return [];
-  const sizes = git(["cat-file", "--batch-check=%(objectsize)"], files.map((file) => `${file.sha}\n`).join(""))
+  const sizes = git(["cat-file", "--batch-check=%(objectsize)"], files.map((file) => `${file.sha}\n`).join(""), tree.cwd)
     .toString("utf8")
     .split("\n");
   return files.map((file, at) => ({ ...file, bytes: Number(sizes[at]) }));
@@ -96,7 +98,7 @@ export function filesOf(tree) {
  */
 export function pathsUnder(tree, folder) {
   const args = tree.ref === null ? ["ls-files", "-z", "--full-name", "--", `:(top)${folder}`] : ["ls-tree", "-r", "-z", "--full-tree", "--name-only", tree.ref, "--", folder];
-  return [...new Set(nulSeparated(git(args)))];
+  return [...new Set(nulSeparated(git(args, undefined, tree.cwd)))];
 }
 
 /**
@@ -109,17 +111,17 @@ export function attributesOf(tree, paths, attributes) {
   if (paths.length === 0) return marks;
   const source = tree.ref === null ? ["--cached"] : ["--source", tree.ref];
   // `-z` prints `<path>\0<attribute>\0<value>\0` for each, and a value may be empty (`attr=`).
-  const fields = git(["check-attr", "-z", "--stdin", ...source, ...attributes], paths.map((path) => `${path}\0`).join(""))
+  const fields = git(["check-attr", "-z", "--stdin", ...source, ...attributes], paths.map((path) => `${path}\0`).join(""), tree.cwd)
     .toString("utf8")
     .split("\0");
   for (let at = 0; at + 2 < fields.length; at += 3) marks.get(fields[at])[fields[at + 1]] = fields[at + 2];
   return marks;
 }
 
-/** The content of each blob `shas` names, as Buffers, in order (`cat-file --batch`). */
-export function blobsOf(shas) {
+/** The content of each blob `shas` names in the repo at `cwd`, as Buffers, in order (`cat-file --batch`). */
+export function blobsOf(shas, cwd) {
   if (shas.length === 0) return [];
-  const out = git(["cat-file", "--batch"], shas.map((sha) => `${sha}\n`).join(""));
+  const out = git(["cat-file", "--batch"], shas.map((sha) => `${sha}\n`).join(""), cwd);
   const blobs = [];
   let offset = 0;
   for (let at = 0; at < shas.length; at++) {
@@ -135,7 +137,7 @@ export function blobsOf(shas) {
 /** The text of `path` in `tree`, or null when it holds none. */
 export function textAt(tree, path) {
   // `--batch` answers `<spec> missing` for a path the tree lacks.
-  const out = git(["cat-file", "--batch"], `${tree.ref ?? ""}:${path}\n`);
+  const out = git(["cat-file", "--batch"], `${tree.ref ?? ""}:${path}\n`, tree.cwd);
   const header = out.subarray(0, out.indexOf(0x0a)).toString("utf8");
   if (header.endsWith(" missing")) return null;
   return out.subarray(header.length + 1, header.length + 1 + Number(header.split(" ")[2])).toString("utf8");
@@ -150,7 +152,7 @@ export function namesIn(tree, needles, pathspec) {
   if (needles.length === 0) return [];
   const where = tree.ref === null ? ["--cached"] : [tree.ref];
   const args = ["grep", "-I", "-o", "-z", "-F", ...needles.flatMap((needle) => ["-e", needle]), ...where, "--", ...pathspec];
-  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], { maxBuffer: 2 ** 30 });
+  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], { maxBuffer: 2 ** 30, cwd: tree.cwd });
   // git grep exits 1 when nothing matches.
   if (run.status === 1) return [];
   if (run.status !== 0) throw new CannotRun(`git ${args.join(" ")}: ${run.stderr.toString().trim()}`);
