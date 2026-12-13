@@ -35,6 +35,11 @@
       "ci": ["no new plans tests"]
     },
     {
+      "name": "mutation score tests",
+      "fast": false,
+      "command": "node --test mutation-score/*.test.mjs"
+    },
+    {
       "name": "own changes tests",
       "fast": false,
       "command": "node --test own-changes/*.test.mjs",
