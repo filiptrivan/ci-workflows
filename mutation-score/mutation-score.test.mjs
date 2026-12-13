@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 import { readingPath } from "../ratchet/readings.mjs";
 import { isTestPath, judgeScores, ratchetBackOf } from "./mutation-score.mjs";
 
@@ -84,8 +85,8 @@ test("a fall with no trailer is refused", (t) => {
 
 test("a refused fall prints its area's score file as a Failing item, in the form a Merge queue reads", (t) => {
   for (const { output } of bothCalls(repo(t, { "mutation-scores/stock.json": area(58, 55) }), "chore: a lower score\n")) {
-    const items = output.split("\n").filter((line) => line.startsWith("::failing-item::"));
-    assert.deepEqual(items.map((line) => JSON.parse(line.slice("::failing-item::".length))), [{ kind: "file", file: "mutation-scores/stock.json", name: "mutation score", message: "58 % (killed only 55 %)" }]);
+    const items = output.split("\n").filter((line) => line.startsWith(FAILING_ITEM_PREFIX));
+    assert.deepEqual(items.map((line) => JSON.parse(line.slice(FAILING_ITEM_PREFIX.length))), [{ kind: "file", file: "mutation-scores/stock.json", name: "mutation score", message: "58 % (killed only 55 %)" }]);
   }
 });
 

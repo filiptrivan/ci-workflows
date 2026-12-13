@@ -25,7 +25,7 @@ export const FAILING_ITEM_PREFIX = "::failing-item::";
  * The Failing item's line of the refused break `id` of the value `value`, a `file` item of the rule
  * `name`. A break's id is its file's path, or the path, `: ` and what of the file breaks the rule.
  */
-function itemLine(name, { id, value }) {
+export function breakItemLine(name, { id, value }) {
   const at = id.indexOf(": ");
   const item = at === -1 ? { kind: "file", file: id, name, message: value } : { kind: "file", file: id.slice(0, at), name, message: `${id.slice(at + 2)}: ${value}` };
   return `${FAILING_ITEM_PREFIX}${JSON.stringify(item)}\n`;
@@ -53,7 +53,7 @@ export function ratchetMain(name, argv, judgment) {
   if (staged && base !== undefined) return stop("--staged and --base each run alone");
   try {
     const { pass, out, refused } = judgment(changeAndBases({ staged, base }));
-    process.stdout.write(out + refused.map((each) => itemLine(name, each)).join(""));
+    process.stdout.write(out + refused.map((each) => breakItemLine(name, each)).join(""));
     return pass ? 0 : 1;
   } catch (error) {
     if (!(error instanceof CannotRun)) throw error;
