@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import { BAD_MARK, EXEMPTION_FIX, WIDENED_FIX } from "./marks.mjs";
 import { commit, git, repo, run, sizeLines, stage, text } from "./size-cap.fixtures.mjs";
-import { SETTINGS_SHAPE } from "./size-cap.mjs";
+import { breaksOn, SETTINGS_SHAPE } from "./size-cap.mjs";
 import { FOOTER, RECIPES, SPLIT } from "./size-refusal.mjs";
 
 /** Runs the check on what `dir` stages, then commits it and runs CI's call against HEAD's old tip. */
@@ -24,6 +24,16 @@ function bothCalls(dir) {
 }
 
 /* ---------------------------------------------------------------- a break the change brings */
+
+test("each refusal prints a Failing item: the file, the rule size cap and what breaks it; a pass prints none", () => {
+  const dir = repo({}, { "src/orders.ts": text(25_000), "src/stock.ts": text(100) });
+
+  for (const refused of bothCalls(dir)) {
+    assert.deepEqual(refused.items, [{ kind: "file", file: "src/orders.ts", name: "size cap", message: "25,000 bytes = 6,250 tokens (bytes/4)" }]);
+  }
+  const passed = run(repo({}, { "src/stock.ts": text(100) }), "--staged");
+  assert.deepEqual([passed.status, passed.items], [0, []]);
+});
 
 test("a new file over the cap is refused with its size, its merge-base value, the code recipe and the footer", () => {
   const dir = repo({}, { "src/orders.ts": text(25_000) });
@@ -309,7 +319,7 @@ test("a repo's .size-cap.json guide prints under its kind's recipe, read from th
 test("a .size-cap.json the check cannot read stops it with exit 2, never a pass", () => {
   const shape = `size cap: .size-cap.json holds ${SETTINGS_SHAPE}, each kind one of code, test, template, markdown, glossary, skill, resident, data\n`;
   for (const settings of ['{ "guides": { "residnet": "a.md" } }', '{ "guides": { "resident": 1 } }', '{ "guide": {} }', '{ "guides": null }', "[]"]) {
-    assert.deepEqual(run(repo({}, { ".size-cap.json": settings }), "--staged"), { status: 2, out: shape }, settings);
+    assert.deepEqual(run(repo({}, { ".size-cap.json": settings }), "--staged"), { status: 2, out: shape, items: [] }, settings);
   }
   const broken = run(repo({ ".size-cap.json": "{ guides" }));
   assert.equal(broken.status, 2);
@@ -318,10 +328,27 @@ test("a .size-cap.json the check cannot read stops it with exit 2, never a pass"
 
 test("a call it cannot run stops with exit 2, never a pass", () => {
   const dir = repo({});
-  const stop = (out) => ({ status: 2, out: `size cap: ${out}\n` });
+  const stop = (out) => ({ status: 2, out: `size cap: ${out}\n`, items: [] });
 
   assert.deepEqual(run(dir, "--stagd"), stop("unknown option --stagd"));
   assert.deepEqual(run(dir, "--base"), stop("--base needs a ref"));
   assert.deepEqual(run(dir, "--staged", "--base", "HEAD"), stop("--staged and --base each run alone"));
   assert.deepEqual(run(dir, "--base", "0123456789abcdef0123456789abcdef01234567"), stop("--base 0123456789abcdef0123456789abcdef01234567 names no commit in this repo"));
+});
+
+test("breaksOn gives a tree's files over their cap and its marks that break a rule on their own, each with its files, size and fix", () => {
+  const dir = repo({ ".gitattributes": "a.md size-cap=10,000\n", "a.md": "a\n", "big.md": text(20_001), "small.md": text(20_000) });
+  const head = git(dir, "rev-parse", "HEAD");
+
+  const breaks = breaksOn({ ref: head, name: "HEAD", cwd: dir });
+
+  assert.deepEqual(
+    breaks.map(({ id, paths, bytes }) => ({ id, paths, bytes })),
+    [
+      { id: "big.md", paths: ["big.md"], bytes: 20_001 },
+      { id: "a.md: its mark size-cap=10,000", paths: ["a.md"], bytes: 0 },
+    ],
+  );
+  assert.ok(breaks[0].fix.includes(RECIPES.markdown), "a file's fix is its kind's recipe, as its refusal prints it");
+  assert.equal(breaks[1].fix, BAD_MARK);
 });

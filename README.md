@@ -8,6 +8,7 @@ Shared CI for our projects:
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
+- the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
 
 ## What the gate does
 
@@ -288,16 +289,32 @@ node ../ci-workflows/consumer-types/consumer-types.mjs refresh --provider <api c
 `check` exits 1 and prints each finding (repo, ref, file, line, field) when a consumer's type check
 fails. `refresh` writes only the types files that changed, and the caller commits them.
 
-Its tests: `node --test consumer-types/consumer-types.test.mjs`.
+Its tests: `node --test consumer-types/consumer-types.test.mjs`, run by `.github/workflows/test.yml`.
+
+## Mutation score
+
+Fails a commit, or a push, when a Test cleanup area's score in `mutation-scores/<area>.json` falls
+below the stored reading of the Base branch. It is a measured rule of the **Ratchet module**
+(`ratchet/readings.mjs`): only the Merge queue writes the reading. With no stored reading, as on a laptop
+or in GitHub's CI, it passes and says so. When a fall passes, what a fall is, and each mode:
+the header of `mutation-score/mutation-score.mjs`.
+
+```bash
+node ../ci-workflows/mutation-score/mutation-score.mjs --repo umbrella --staged --message-file "$1"  # a commit-msg hook
+node ../ci-workflows/mutation-score/mutation-score.mjs --repo pa-cms --base origin/master            # a push
+```
+
+Its tests: `node --test mutation-score/*.test.mjs`.
 
 ## No new plans
 
-Fails a commit, or CI, when a file under `docs/plans/` is not on its repo's `.plans-list`, or when the
-list gained a line. Each mode and the list's rules: the header of `no-new-plans/no-new-plans.mjs`.
+Fails a commit, or CI, when the change brings a new plan under `docs/plans/`. It is a rule of the
+**Ratchet module** (`ratchet/`): the known plans are read from the change's merge-base, so no list of
+plans lives in a repo. Each mode and what a plan is: the header of `no-new-plans/no-new-plans.mjs`.
 
 ```bash
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the commit's files, as a pre-commit hook does
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # every plan, the list against main's
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the index against HEAD, as a pre-commit hook does
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # HEAD against its merge-base with main
 ```
 
 Add the caller, a job in a workflow that runs on push and pull request; it passes the pull request's
@@ -306,6 +323,19 @@ base, or the push's previous tip, as `--base`:
 ```yaml
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
+```
+
+## Ratchet report
+
+Prints each rule of the **Ratchet module** with its breaks now, by repo, and its count at the end of
+each week, and the gate's median time of each week against its 10 minutes (umbrella ADR 0317). A rule
+whose breaks did not fall for two weeks, and a gate over 10 minutes for two weeks, are Friction
+patterns for the Improvement session. No check fails a run on the gate's time. What it reads, and
+its options: the header of `ratchet/report-cli.mjs`.
+
+```bash
+node ci-workflows/ratchet/report-cli.mjs          # from the umbrella: each repo's origin/HEAD, over 8 weeks
+node ci-workflows/ratchet/report-cli.mjs --json   # the report as data, for the Improvement session
 ```
 
 ## No task lists

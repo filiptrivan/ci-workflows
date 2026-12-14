@@ -38,8 +38,9 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { judgeTrees } from "../ratchet/ratchet.mjs";
-import { attributesOf, blobsOf, CannotRun, changeAndBases, filesOf, textAt } from "../ratchet/trees.mjs";
+import { breaksOf, judgeTrees } from "../ratchet/ratchet.mjs";
+import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
+import { attributesOf, blobsOf, CannotRun, filesOf, textAt } from "../ratchet/trees.mjs";
 import { CAP_BYTES, CAP_MARK, capOf, markRules, onBases } from "./marks.mjs";
 import { grouped, RECIPES, sizeFix, sizeOf } from "./size-refusal.mjs";
 
@@ -78,9 +79,9 @@ export function readTree(tree) {
     return isSet(mark["linguist-generated"]) || isSet(mark["linguist-vendored"]) || mark.diff === "unset";
   };
   const big = [...files.values()].filter((file) => file.bytes > file.cap && !exempt(file.path));
-  const blobs = blobsOf(big.map((file) => file.sha));
+  const blobs = blobsOf(big.map((file) => file.sha), tree.cwd);
   const text = big.filter((file, at) => !blobs[at].subarray(0, BINARY_PROBE_BYTES).includes(0));
-  const textOf = (file) => blobsOf([file.sha])[0].toString("utf8");
+  const textOf = (file) => blobsOf([file.sha], tree.cwd)[0].toString("utf8");
   return { tree, files, marks, exempt, over: new Map(text.map((file) => [file.path, file])), text: textOf };
 }
 
@@ -125,52 +126,44 @@ function overCapRule(change, bases, guides) {
   };
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** The guides of `tree` (`guidesAt`), or none when its `.size-cap.json` is broken: a guide only adds a line to a fix. */
+function guidesOrNone(tree) {
+  try {
+    return guidesAt(tree);
+  } catch (error) {
+    if (error instanceof CannotRun) return {};
+    throw error;
+  }
+}
 
-/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out }`. */
+/**
+ * The breaks of the Size cap on `tree` (ratchet/ratchet.mjs `breaksOf`): its files over their cap and
+ * its marks that break a rule of marks.mjs on their own. A widened cap is a break only against a
+ * merge-base, so one tree holds none. A file's break sits in the file, with its size. A mark's break
+ * has no size. It sits in the file that its id names before ": ": the `.gitattributes` file of an
+ * exemption line, or the marked file of a `size-cap` mark (marks.mjs builds each id so).
+ */
+export function breaksOn(tree) {
+  const reading = readTree(tree);
+  const where = (id) => {
+    const file = reading.over.get(id);
+    return file ? { paths: [id], bytes: file.bytes } : { paths: [id.slice(0, id.indexOf(": "))], bytes: 0 };
+  };
+  return breaksOf([overCapRule(reading, [], guidesOrNone(tree)), ...markRules([])], reading, where);
+}
+
+/** The Size cap's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, refused }`. */
 export function sizeCap({ change: changeTree, bases: baseTrees }) {
   const change = readTree(changeTree);
   const bases = baseTrees.map(readTree);
   const guides = guidesAt(changeTree);
   const judged = judgeTrees([overCapRule(change, bases, guides), ...markRules(bases)], { change, bases });
-  const refused = judged.reduce((sum, { refused: each }) => sum + each.length, 0);
-  const against = baseTrees.length > 0 ? `the merge-base ${baseTrees.map((tree) => tree.name).join(" and ")}` : "no merge-base";
+  const refused = judged.flatMap(({ refused: each }) => each);
   const summary =
-    refused > 0
-      ? `size cap: ${plural(refused, "refusal")}\n`
-      : `size cap: no new break against ${against} (${plural(change.files.size, "file")} judged)\n`;
-  return { pass: refused === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary };
+    refused.length > 0
+      ? `size cap: ${plural(refused.length, "refusal")}\n`
+      : `size cap: no new break against ${against(baseTrees)} (${plural(change.files.size, "file")} judged)\n`;
+  return { pass: refused.length === 0, out: judged.flatMap(({ lines }) => lines.map((line) => `${line}\n`)).join("") + summary, refused };
 }
 
-function main(argv) {
-  let staged = false;
-  let base;
-  for (let at = 0; at < argv.length; at++) {
-    if (argv[at] === "--staged") staged = true;
-    else if (argv[at] === "--base") {
-      if (at + 1 === argv.length) {
-        process.stderr.write("size cap: --base needs a ref\n");
-        return 2;
-      }
-      base = argv[++at];
-    } else {
-      process.stderr.write(`size cap: unknown option ${argv[at]}\n`);
-      return 2;
-    }
-  }
-  if (staged && base !== undefined) {
-    process.stderr.write("size cap: --staged and --base each run alone\n");
-    return 2;
-  }
-  try {
-    const { pass, out } = sizeCap(changeAndBases({ staged, base }));
-    process.stdout.write(out);
-    return pass ? 0 : 1;
-  } catch (error) {
-    if (!(error instanceof CannotRun)) throw error;
-    process.stderr.write(`size cap: ${error.message}\n`);
-    return 2;
-  }
-}
-
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = ratchetMain("size cap", process.argv.slice(2), sizeCap);

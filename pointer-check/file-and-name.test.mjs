@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "./pointer-check.fixtures.mjs";
+
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "pointer-check.mjs");
 
 // A real git repo, because "tracked" is what the check resolves against.
@@ -27,7 +29,7 @@ function repo(files, parent = mkdtempSync(join(tmpdir(), "file-and-name-")), nam
 
 function check(dir) {
   const run = spawnSync("node", [CLI], { cwd: dir, encoding: "utf8" });
-  const lines = run.stdout.split("\n").filter((line) => line.length > 0 && !line.startsWith("pointer-check:"));
+  const lines = run.stdout.split("\n").filter((line) => line.length > 0 && !line.startsWith("pointer-check:") && !line.startsWith(FAILING_ITEM_PREFIX));
   return { status: run.status, lines, stdout: run.stdout };
 }
 

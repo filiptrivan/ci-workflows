@@ -88,7 +88,7 @@ test("the Size cap refuses the same bytes when the resolution writes them", (t) 
 
 /* ------------------------------------------------------------------------------- No new plans */
 
-const PLANNED = { ".plans-list": "old-plan\n", "docs/plans/old-plan.md": "old\n" };
+const PLANNED = { "docs/plans/old-plan.md": "old\n" };
 
 test("the no new plans check passes a plan that origin's side brought into the merge unchanged", (t) => {
   const { status, out } = run(conflictedMerge(t, { base: PLANNED, theirs: { "docs/plans/origin-plan.md": "a plan\n" } }), NO_NEW_PLANS);
@@ -103,21 +103,8 @@ test("the no new plans check refuses the same plan when the resolution adds it",
   });
   const { status, out } = run(merge, NO_NEW_PLANS);
   assert.equal(status, 1, out);
-  assert.match(out, /^docs\/plans\/my-plan\.md: /m);
+  assert.match(out, /^no new plans: docs\/plans\/my-plan is /m);
   assert.doesNotMatch(out, /origin-plan/);
-});
-
-test("the no new plans check counts no line as added that origin's .plans-list holds", (t) => {
-  const theirs = { ".plans-list": "old-plan\norigin-plan\n", "docs/plans/origin-plan.md": "a plan\n" };
-  const { status, out } = run(conflictedMerge(t, { base: PLANNED, theirs }), NO_NEW_PLANS);
-  assert.equal(status, 0, out);
-});
-
-test("the no new plans check refuses a line that no parent's .plans-list holds and the resolution adds", (t) => {
-  const resolution = { ".plans-list": "old-plan\nmy-plan\n" };
-  const { status, out } = run(conflictedMerge(t, { base: PLANNED, resolution }), NO_NEW_PLANS);
-  assert.equal(status, 1, out);
-  assert.match(out, /^\.plans-list: my-plan: a line added/m);
 });
 
 /* ------------------------------------------------------------------------------ Pointer check */
