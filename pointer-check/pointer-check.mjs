@@ -3,7 +3,7 @@
 // ambiguously.
 //
 //   node pointer-check.mjs [--root <dir>] [--siblings-beside <checkout>] [--sibling-tree <name>=<commit>]...
-//     [--staged] [--report-only] [path ...]
+//     [--clone-at <dir>=<commit>]... [--staged] [--report-only] [path ...]
 //
 // Prose is every Markdown file, every comment in a code file and each guide in a root
 // `.size-cap.json` (scan.mjs `sizeCapGuides`), minus the exempt set (exempt.mjs). A pointer
@@ -36,8 +36,12 @@
 //                     --siblings-beside reads them beside <checkout> instead, for a copy of it
 //                     (a throwaway worktree at a pinned commit, whose own `..` holds no sibling);
 //                     --sibling-tree reads sibling <name> at <commit> of its clone, not in its
-//                     checkout: the tree the same change brings (sibling-tree.mjs). The command
-//                     exits 2 when it cannot read that tree
+//                     checkout: the tree the same change brings (sibling-tree.mjs);
+//                     --clone-at reads the clone at <dir> at <commit> for each sibling whose path
+//                     resolves to that clone. A caller that knows each clone's commit, but not the
+//                     repo's sibling names, gives every clone (the Merge queue). The check ignores a
+//                     clone that no sibling names. A --sibling-tree of the same sibling wins. The
+//                     command exits 2 when it cannot read that tree
 //   a file and a name  prepare.mjs `runPrePushChecks`, `name` in @pa/shared/x.ts; resolves when
 //                     the file declares, exports or uses the name (file-and-name.mjs). It is
 //                     report-only until the repo's settings turn it on
@@ -73,13 +77,25 @@
 //   history-lint.mjs   the history notes
 //   exempt.mjs         the files the check skips
 // No file imports this one, because importing it runs the command.
+//
+// Each failure that fails the run also prints one Failing item, in the one form a Merge queue reads
+// (the PACMS umbrella's scripts/check-plan/failing-items.mjs): a pointer is a `pointer` item named by
+// its message, and a history note a `file` item of the rule `history lint`. The line number is for a
+// person; an item is the same while its line moves.
 
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { check } from "./check.mjs";
-import { SiblingTreeError, siblingTreeOf } from "./sibling-tree.mjs";
+import { cloneTreeOf, SiblingTreeError, siblingTreeOf } from "./sibling-tree.mjs";
 
 import { ownChanges } from "../own-changes/own-changes.mjs";
+
+// The start of a Failing item's line.
+const FAILING_ITEM_PREFIX = "::failing-item::";
+
+/** The Failing item of `failure`, a failure that fails the run. */
+const itemOf = ({ file, line, message, history }) =>
+  history ? { kind: "file", file, name: "history lint", line, message } : { kind: "pointer", file, name: message, line };
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -92,6 +108,7 @@ function main(argv) {
   let root;
   let siblingsBeside;
   const siblingTrees = new Map();
+  const cloneTrees = new Map();
   let staged = false;
   let reportOnly = false;
   const only = [];
@@ -100,9 +117,10 @@ function main(argv) {
     else if (argv[i] === "--staged") staged = true;
     else if (argv[i] === "--root") root = argv[++i];
     else if (argv[i] === "--siblings-beside") siblingsBeside = resolve(argv[++i]);
-    else if (argv[i] === "--sibling-tree") {
+    else if (argv[i] === "--sibling-tree" || argv[i] === "--clone-at") {
+      const [trees, pairOf] = argv[i] === "--sibling-tree" ? [siblingTrees, siblingTreeOf] : [cloneTrees, cloneTreeOf];
       try {
-        siblingTrees.set(...siblingTreeOf(argv[++i]));
+        trees.set(...pairOf(argv[++i]));
       } catch (error) {
         process.stderr.write(`pointer-check: ${error.message}\n`);
         return 2;
@@ -126,7 +144,7 @@ function main(argv) {
   root = resolve(root ?? execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
   let checked;
   try {
-    checked = check(root, { only, siblingsBeside, siblingTrees });
+    checked = check(root, { only, siblingsBeside, siblingTrees, cloneTrees });
   } catch (error) {
     // A sibling tree that cannot be read stops the run, and is never a failing pointer.
     if (!(error instanceof SiblingTreeError)) throw error;
@@ -137,8 +155,9 @@ function main(argv) {
   for (const failure of failures) {
     process.stdout.write(`${failure.file}:${failure.line}: ${failure.message}${failure.reportOnly ? " (report only)" : ""}\n`);
   }
-  const failingFiles = new Set(failures.map((failure) => failure.file)).size;
   const fails = failures.some((failure) => !failure.reportOnly);
+  if (!reportOnly) for (const failure of failures.filter((each) => !each.reportOnly)) process.stdout.write(`${FAILING_ITEM_PREFIX}${JSON.stringify(itemOf(failure))}\n`);
+  const failingFiles = new Set(failures.map((failure) => failure.file)).size;
   const notes = failures.filter((failure) => failure.history).length;
   const counted = [
     failures.length > notes && plural(failures.length - notes, "failing pointer"),
