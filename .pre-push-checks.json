@@ -19,6 +19,12 @@
       "ci": ["check moments tests"]
     },
     {
+      "name": "consumer types tests",
+      "fast": false,
+      "command": "node --test consumer-types/*.test.mjs",
+      "ci": ["consumer types tests"]
+    },
+    {
       "name": "ratchet tests",
       "fast": false,
       "command": "node --test ratchet/*.test.mjs"
