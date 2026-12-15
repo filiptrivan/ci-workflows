@@ -12,6 +12,8 @@
 //                                         fully qualified name
 //     files:  { "<test file>": seconds }, where the run gave a time for each file only
 //     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
+//     laneRuns: { "<lane>": [seconds] },  each lane's newest green wall times, the newest last, at
+//                                         most 20: the Time cap's (time-cap/time-cap.mjs)
 //     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
 //
 // The store also holds the gate's time: one file for each checks run of a Merge group, landed or not,
