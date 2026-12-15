@@ -7,3 +7,4 @@
 # A file a script or tool writes is marked linguist-generated here, and another project's text
 # linguist-vendored, so the Size cap skips it (size-cap/size-cap.mjs); every file was written by
 # hand on 2026-11-04, so none is.
+consumer-types/package-lock.json linguist-generated

@@ -42,7 +42,8 @@ const DECORATION = /^[\s*#/]*/;
 // Every pointer in one line of prose, as { column, display, resolve } where resolve() returns how
 // many targets the pointer lands on, or undefined when it cannot be checked here; a path pointer
 // also carries located(), the checkout and path it names, a heading pointer `heading: true`, and an
-// unquoted heading `refusal`, its message.
+// unquoted heading `refusal`, its message; a glossary pointer to an old name gets its `refusal`
+// from its resolve().
 // `previous` and `next` are the prose lines around this one: wrapped prose leaves a repo's name at
 // the end of one line and its pointer at the start of the next, or a heading pointer's arrow or
 // quoted text on the next.
@@ -63,7 +64,8 @@ export function pointersIn(text, { repo, file, kind, previous = "", next = "" })
       pointers.push({ column: match.index, ...pointer });
       const after = wrapped.slice(match.index + match[0].length);
       const heading = headingPointerAfter(pointer, match[0], after, { repo, file });
-      if (heading) pointers.push({ column: match.index, ...heading });
+      // The pointer itself, never a copy: its resolve() may set its refusal (headings.mjs `headingPointer`).
+      if (heading) pointers.push(Object.assign(heading, { column: match.index }));
     } else if (/^ADRs? ?-?\d{4}$/.test(content)) {
       const number = content.match(/\d{4}/)[0];
       pointers.push(adrPointer({ repo, prefix, number, display: shown(prefix, content), context: text, column: match.index }));

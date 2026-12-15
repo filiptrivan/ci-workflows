@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ADDED_LINE, STALE_LINE } from "./size-cap.mjs";
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "size-cap.mjs");
 
@@ -48,17 +48,18 @@ export function commit(dir) {
 
 export function run(dir, ...args) {
   const result = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: "utf8" });
-  return { status: result.status, out: result.stdout + result.stderr };
+  // A Failing item's line is set apart as `items`, so a test of the report reads the report alone.
+  const lines = (result.stdout + result.stderr).split(/(?<=\n)/);
+  const isItem = (line) => line.startsWith(FAILING_ITEM_PREFIX);
+  return { status: result.status, out: lines.filter((line) => !isItem(line)).join(""), items: lines.filter(isItem).map((line) => JSON.parse(line.slice(FAILING_ITEM_PREFIX.length))) };
 }
 
 /** `bytes` bytes of text, in lines. */
 export const text = (bytes) => `${"x".repeat(79)}\n`.repeat(Math.ceil(bytes / 80)).slice(0, bytes);
 
-export const LISTED = (path) => `size cap: ${path}: ${STALE_LINE}`;
-export const ADDED = (path) => `size cap: ${path}: ${ADDED_LINE}`;
 /** Each refusal's first line, a size refusal's cut to `size cap: <path> is over`. */
 export const sizeLines = (out) =>
   out
     .split("\n")
-    .filter((line) => /^size cap: \S+(?:: | is )/.test(line))
-    .map((line) => line.replace(/ is [\d,]+ bytes.*/, " is over"));
+    .filter((line) => /^size cap: .* is .*; on the merge-base: /.test(line))
+    .map((line) => line.replace(/ is [\d,]+ bytes = .*/, " is over"));
