@@ -9,7 +9,6 @@ Shared CI for our projects:
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 - the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
-- the **Failing items** reader (`failing-items/run.mjs`): a check's command, its red items printed (its header).
 
 ## What the gate does
 
