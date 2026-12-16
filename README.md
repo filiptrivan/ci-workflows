@@ -9,6 +9,7 @@ Shared CI for our projects:
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 - the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
+- the reusable **Retired patterns** (`.github/workflows/retired-patterns.yml`): [Retired patterns](#retired-patterns).
 
 ## What the gate does
 
@@ -311,6 +312,30 @@ base, or the push's previous tip, as `--base`:
 ```yaml
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
+```
+
+## Retired patterns
+
+Fails a push, or CI, when the change brings a new use of a Retired pattern whose rule refuses: a way of
+building that the repo's Target architecture retires, found by an ast-grep rule in the repo's
+`.retired-patterns.json` (umbrella ADR 0356 decision 10). It is a rule of the **Ratchet module**: the
+merge-base holds the known uses. A new rule starts record-only: its new use passes and goes to the
+helper record. A refusal prints the rule's Target architecture line. The rules file's form and each
+mode: the header of `retired-patterns/retired-patterns.mjs`. It runs in the push lane and CI, never
+at a commit.
+
+ast-grep is this repo's pinned devDependency, so install it once in this clone:
+
+```bash
+npm ci --prefix ../ci-workflows
+node ../ci-workflows/retired-patterns/retired-patterns.mjs --base origin/main  # HEAD against its merge-base with main
+```
+
+Add the caller, a job in a workflow that runs on push and pull request:
+
+```yaml
+  retired-patterns:
+    uses: filiptrivan/ci-workflows/.github/workflows/retired-patterns.yml@main
 ```
 
 ## Ratchet report

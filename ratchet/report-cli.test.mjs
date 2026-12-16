@@ -95,7 +95,7 @@ test("the rules are each ci-workflows folder whose module gives breaksOn and whi
 
   assert.deepEqual(rules.map(({ name, workflow }) => [name, workflow]), [["counted", ".github/workflows/counted.yml"]]);
   assert.equal(process.exitCode, undefined, "a module that exports no breaksOn is never imported");
-  assert.deepEqual((await treeRules()).map(({ name }) => name), ["no new plans", "size cap"]);
+  assert.deepEqual((await treeRules()).map(({ name }) => name), ["no new plans", "retired patterns", "size cap"]);
 });
 
 test("with no --repo, the report counts the umbrella and each clone in its top folder", (t) => {
