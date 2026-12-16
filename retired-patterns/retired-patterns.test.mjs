@@ -1,9 +1,9 @@
 // Pins the Retired-pattern check at its CLI, as the push lane (`--base <ref>`) and CI (no option) run
 // it: each test builds a real git repo in a temp folder, so the change and its merge-base are two real
-// git trees, runs the real pinned ast-grep, and asserts only the exit code and the printed text. It is
+// git trees, runs the real pinned ast-grep (installed on first use), and asserts only the exit code and the printed text. It is
 // an exact rule of the Ratchet module (ratchet/ratchet.mjs), so the merge-base holds the known uses.
 //
-//   npm ci && node --test retired-patterns/retired-patterns.test.mjs
+//   node --test retired-patterns/retired-patterns.test.mjs
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -87,7 +87,7 @@ test("a record-only rule records a new use as a Helper verdict and passes", (t) 
   for (const { status, output } of pushCalls(dir)) {
     assert.equal(status, 0, output);
     assert.match(output, /^retired patterns: src\/cart\.js: no-bare-fetch `fetch\('\/api\/cart'\)` is a use at line 1; on the merge-base: no such use\. Admitted: the rule no-bare-fetch is record-only/m);
-    assert.ok(output.includes(`${HELPER_VERDICT_PREFIX}${JSON.stringify({ helper: "retired pattern no-bare-fetch", case: id, verdict: "hit" })}\n`), output);
+    assert.ok(output.includes(`${HELPER_VERDICT_PREFIX}${JSON.stringify({ helper: "no-bare-fetch", case: id, verdict: "hit" })}\n`), output);
     assert.match(output, /, 1 use recorded$/m);
     assert.ok(!output.includes(FAILING_ITEM_PREFIX), output);
   }
@@ -112,6 +112,16 @@ test("a second use of the same text in a file is new", (t) => {
 test("a rule the change adds counts each use the merge-base has as known", (t) => {
   const dir = repo(t, [], OLD, { [RULES_FILE]: rulesFile(fetchRule("refuses")), "src/page.js": `// touched\n${OLD["src/page.js"]}` });
   for (const { status, output } of pushCalls(dir)) assert.equal(status, 0, output);
+});
+
+test("a change never frees its own new use: moving its rule back to record-only, or deleting the rule, is still refused", (t) => {
+  const added = { "src/cart.js": "export const cart = () => fetch('/api/cart');\n" };
+  for (const rules of [rulesFile(fetchRule("record-only")), rulesFile()]) {
+    for (const { status, output } of pushCalls(repo(t, [fetchRule("refuses")], OLD, { [RULES_FILE]: rules, ...added }))) {
+      assert.equal(status, 1, output);
+      assert.match(output, /^retired patterns: src\/cart\.js: no-bare-fetch `fetch\('\/api\/cart'\)` is a use at line 1;/m);
+    }
+  }
 });
 
 test("with ast-grep absent, the check exits 2 and prints the install command", (t) => {

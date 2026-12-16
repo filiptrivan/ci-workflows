@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/retired-patterns.yml b/.github/workflows/retired-patterns.yml
 new file mode 100644
-index 0000000..39d5f86
+index 0000000..bcb0a44
 --- /dev/null
 +++ b/.github/workflows/retired-patterns.yml
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,53 @@
 +name: Retired patterns
 +
 +# Fails the caller's CI when the change brings a new use of a Retired pattern whose rule refuses (an
@@ -42,10 +42,6 @@ index 0000000..39d5f86
 +      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
 +        with:
 +          node-version-file: checker/.nvmrc
-+
-+      # The pinned ast-grep of the checker's package-lock.json.
-+      - name: Install ast-grep
-+        run: npm ci --prefix checker --no-audit --no-fund
 +
 +      - name: Judge each use against the base
 +        working-directory: repo

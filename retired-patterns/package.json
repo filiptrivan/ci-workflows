@@ -1,0 +1,8 @@
+{
+  "name": "retired-patterns",
+  "private": true,
+  "description": "The Retired-pattern check's pin (retired-patterns.mjs): ast-grep, pinned exactly. The check installs it with npm ci on first use (npm-pins/npm-pins.mjs).",
+  "devDependencies": {
+    "@ast-grep/cli": "0.51.4"
+  }
+}

@@ -13,20 +13,23 @@
 //            use passes, and the use goes to the helper record, where a cold reader judges it. The
 //            rule moves to `refuses` after about 20 uses that the cold reader confirms (ADR 0356).
 // Other keys of a rule (the Retired-pattern loop's count on the day it was added) pass to ast-grep as
-// metadata. The change's own rules judge both the change and its merge-base, so a rule that a change
-// adds counts each use the merge-base has as known.
+// metadata. The same rules judge the change and its merge-base, so a rule that a change adds counts
+// each use the merge-base has as known. They are the change's rules, and each rule a merge-base has
+// that the change deletes; a rule refuses when the change or a merge-base says so (`judgingRules`).
+// So a change never frees its own new use by loosening its rule's state or deleting the rule.
 //
 // A use's id is `<path>: <rule id> \`<its text>\``, its text's first line with its white space made
 // one space; the second use of the same text in a file adds ` (2)`. So a use keeps its id when the
 // lines around it move, and a new use is new.
 //
 // A record-only rule's new use is admitted, and printed as a Helper verdict line,
-// `::helper-verdict::{"helper":"retired pattern <rule id>","case":"<use id>","verdict":"hit"}`, which
+// `::helper-verdict::{"helper":"<rule id>","case":"<use id>","verdict":"hit"}`, which
 // the repo's push lane sends to the helper record (umbrella scripts/retired-patterns/record-hits.mjs).
 //
-// ast-grep is this repo's pinned npm devDependency (package.json). The check runs the binary of this
-// clone's node_modules, or RETIRED_PATTERNS_AST_GREP's. Where it finds none, it exits 2 and names
-// the install command.
+// ast-grep is pinned in this folder's package.json. The check installs it on first use
+// (npm-pins/npm-pins.mjs), so no machine needs a provision step. Where the install fails (no npm, no
+// network), it exits 2 and names the install command. RETIRED_PATTERNS_AST_GREP, when set, names the
+// binary to run in place of the pin, and no install runs.
 //
 //   node retired-patterns.mjs --base <ref>   the push lane's call: HEAD against its merge-base with <ref>
 //   node retired-patterns.mjs                CI's call with no base: HEAD against its parents
@@ -42,6 +45,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { installCommand, installPins } from "../npm-pins/npm-pins.mjs";
 import { against, plural, ratchetMain } from "../ratchet/cli.mjs";
 import { breaksOf, judge } from "../ratchet/ratchet.mjs";
 import { blobsOf, CannotRun, filesOf, git, textAt } from "../ratchet/trees.mjs";
@@ -52,16 +56,16 @@ const NAME = "retired patterns";
 export const RULES_FILE = ".retired-patterns.json";
 
 /** A rule's states: a record-only rule admits a new use and records it; a refusing rule refuses it. */
-export const STATES = { recordOnly: "record-only", refuses: "refuses" };
+const STATES = { recordOnly: "record-only", refuses: "refuses" };
 
 /** What starts a Helper verdict line. */
 export const HELPER_VERDICT_PREFIX = "::helper-verdict::";
 
-// This clone, whose package.json pins ast-grep.
-const CI_WORKFLOWS = join(dirname(fileURLToPath(import.meta.url)), "..");
+// This folder, whose package.json pins ast-grep.
+const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** The command that installs this clone's pinned ast-grep. */
-export const INSTALL = `npm ci --prefix ${CI_WORKFLOWS}`;
+/** The command that installs the pinned ast-grep by hand. */
+export const INSTALL = installCommand(HERE);
 
 // The file name extensions of each language a rule may name, as ast-grep reads them. The check
 // writes only these files of a tree for ast-grep, so a repo's other files cost nothing. A rule in a
@@ -117,7 +121,15 @@ export function rulesOf(tree) {
 
 /** The path of the ast-grep binary; throws CannotRun, naming the install command, when there is none. */
 function astGrep() {
-  const binary = process.env.RETIRED_PATTERNS_AST_GREP ?? join(CI_WORKFLOWS, "node_modules", ".bin", "ast-grep");
+  const given = process.env.RETIRED_PATTERNS_AST_GREP;
+  if (given === undefined) {
+    try {
+      installPins(HERE);
+    } catch (error) {
+      throw new CannotRun(`ast-grep is not installed: run ${INSTALL} (${error.message.trim()})`);
+    }
+  }
+  const binary = given ?? join(HERE, "node_modules", ".bin", "ast-grep");
   if (!existsSync(binary)) throw new CannotRun(`ast-grep is not installed at ${binary}: run ${INSTALL}`);
   return binary;
 }
@@ -187,28 +199,49 @@ function changedPaths(change, base) {
   return git(args, undefined, change.cwd).toString("utf8").split("\0").filter(Boolean);
 }
 
+/** Each use's value, the Map the Ratchet module judges (ratchet.mjs `judge`). */
+const valuesOf = (uses) => new Map([...uses].map(([id, { value }]) => [id, value]));
+
 /** The rule of the Ratchet module over `uses`, the change's uses, each with its rule. */
-const ratchetRule = (uses) => ({
-  name: NAME,
-  fix: (id) => `${uses.get(id).rule.message}\nTarget architecture: ${uses.get(id).rule.target}`,
-  onBase: () => "no such use",
-  admits: (id) => (uses.get(id).rule.state === STATES.recordOnly ? `the rule ${uses.get(id).rule.id} is record-only, so the use goes to the helper record for its cold reader` : null),
-});
+function ratchetRule(uses) {
+  const ruleOf = (id) => uses.get(id).rule;
+  return {
+    name: NAME,
+    fix: (id) => `${ruleOf(id).message}\nTarget architecture: ${ruleOf(id).target}`,
+    onBase: () => "no such use",
+    admits: (id) => (ruleOf(id).state === STATES.recordOnly ? `the rule ${ruleOf(id).id} is record-only, so the use goes to the helper record for its cold reader` : null),
+  };
+}
 
 /** The Helper verdict line of the admitted use `id` of the record-only rule `ruleId`. */
-export const helperVerdictLine = (ruleId, id) => `${HELPER_VERDICT_PREFIX}${JSON.stringify({ helper: `retired pattern ${ruleId}`, case: id, verdict: "hit" })}\n`;
+export const helperVerdictLine = (ruleId, id) => `${HELPER_VERDICT_PREFIX}${JSON.stringify({ helper: ruleId, case: id, verdict: "hit" })}\n`;
+
+/**
+ * The rules that judge a change: the change's own, and each rule a merge-base has that the change
+ * deletes. A rule refuses when the change or a merge-base says it refuses. So a change never frees
+ * its own new use by moving its rule back to record-only, or by deleting it.
+ */
+function judgingRules(change, bases) {
+  const rules = new Map(rulesOf(change).map((rule) => [rule.id, rule]));
+  for (const rule of bases.flatMap(rulesOf)) {
+    const own = rules.get(rule.id);
+    if (!own) rules.set(rule.id, rule);
+    else if (rule.state === STATES.refuses) rules.set(rule.id, { ...own, state: STATES.refuses });
+  }
+  return [...rules.values()];
+}
 
 /**
  * The check's judgment of `change` against `bases`, each the trees.mjs tree: `{ pass, out, refused }`.
- * The change's rules judge every tree, over the files that differ from a merge-base.
+ * The judging rules (judgingRules) read every tree, over the files that differ from a merge-base.
  */
 export function retiredPatterns({ change, bases }) {
-  const rules = rulesOf(change);
   astGrep();
+  const rules = judgingRules(change, bases);
   const paths = bases.length === 0 ? null : new Set(bases.flatMap((base) => changedPaths(change, base)));
   const uses = usesIn(change, rules, paths);
-  const baseUses = bases.map((base) => new Map([...usesIn(base, rules, paths)].map(([id, { value }]) => [id, value])));
-  const { pass, lines, refused, admitted } = judge(ratchetRule(uses), { bases: baseUses, change: new Map([...uses].map(([id, { value }]) => [id, value])) });
+  const baseUses = bases.map((base) => valuesOf(usesIn(base, rules, paths)));
+  const { pass, lines, refused, admitted } = judge(ratchetRule(uses), { bases: baseUses, change: valuesOf(uses) });
   const verdicts = admitted.map(({ id }) => helperVerdictLine(uses.get(id).rule.id, id));
   const summary = pass
     ? `${NAME}: no new use of a refusing rule against ${against(bases)}, ${plural(rules.length, "rule")}${admitted.length ? `, ${plural(admitted.length, "use")} recorded` : ""}\n`
@@ -221,9 +254,8 @@ export function retiredPatterns({ change, bases }) {
  * in its file, with no size. A tree with no rules has none and needs no ast-grep.
  */
 export function breaksOn(tree) {
-  const rules = rulesOf(tree);
-  const uses = usesIn(tree, rules);
-  const rule = { ...ratchetRule(uses), kind: "exact", breaks: () => new Map([...uses].map(([id, { value }]) => [id, value])) };
+  const uses = usesIn(tree, rulesOf(tree));
+  const rule = { ...ratchetRule(uses), kind: "exact", breaks: () => valuesOf(uses) };
   return breaksOf([rule], tree, (id) => ({ paths: [uses.get(id).path], bytes: 0 }));
 }
 

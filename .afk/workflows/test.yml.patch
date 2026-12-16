@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
-index e184f31..4eeafad 100644
+index e184f31..228b094 100644
 --- a/.github/workflows/test.yml
 +++ b/.github/workflows/test.yml
-@@ -77,6 +77,20 @@ jobs:
+@@ -77,6 +77,18 @@ jobs:
            node-version-file: .nvmrc
        - run: node --test consumer-types/consumer-types.test.mjs
  
@@ -16,8 +16,6 @@ index e184f31..4eeafad 100644
 +      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
 +        with:
 +          node-version-file: .nvmrc
-+      # The pinned ast-grep the tests run.
-+      - run: npm ci --no-audit --no-fund
 +      - run: node --test retired-patterns/retired-patterns.test.mjs
 +
    check-moments-tests:

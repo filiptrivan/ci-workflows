@@ -36,12 +36,13 @@
 // Exit 2 when it cannot run: a bad manifest, a ref or a description that is not there.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+import { installPins as installSharedPins } from "../npm-pins/npm-pins.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -56,36 +57,8 @@ export const RENAME_RULE =
 /** The folder of the pinned tools; node_modules/typescript/bin/tsc is the pinned tsc. */
 export const PINS = HERE;
 
-// How long a process waits for another's npm ci of the pins: one install took 2.7 s on the Factory
-// box with npm's cache warm (2026-12-09), so 10 minutes leaves room for a cold cache.
-const INSTALL_PATIENCE_MS = 10 * 60 * 1000;
-
-/** Installs the pins with npm ci when node_modules was not installed from this package-lock.json. One process at a time installs. */
-export function installPins() {
-  const sha = createHash("sha256").update(readFileSync(join(HERE, "package-lock.json"))).digest("hex");
-  const stamp = join(HERE, "node_modules", ".installed-lock");
-  const installed = () => existsSync(stamp) && readFileSync(stamp, "utf8") === sha;
-  if (installed()) return;
-  const lock = join(HERE, "install.lock");
-  const until = Date.now() + INSTALL_PATIENCE_MS;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (Date.now() > until) throw new Error(`${lock} is still held after ${INSTALL_PATIENCE_MS / 60000} minutes; remove it if no install runs`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-    }
-  }
-  try {
-    if (installed()) return; // another process installed the pins while this one waited
-    run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], HERE);
-    writeFileSync(stamp, sha);
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-  }
-}
+/** Installs the pins with npm ci when node_modules was not installed from this package-lock.json (npm-pins/npm-pins.mjs). */
+export const installPins = () => installSharedPins(HERE);
 
 /**
  * Type-checks each consumer at each of its refs against `descriptions` ({ [description path]: its

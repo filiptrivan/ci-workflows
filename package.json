@@ -1,8 +1,0 @@
-{
-  "name": "ci-workflows",
-  "private": true,
-  "description": "Shared CI checks. Its one package is the Retired-pattern check's ast-grep (retired-patterns/retired-patterns.mjs), pinned exactly.",
-  "devDependencies": {
-    "@ast-grep/cli": "0.51.4"
-  }
-}
