@@ -1,0 +1,53 @@
+name: Retired patterns
+
+# Fails the caller's CI when the change brings a new use of a Retired pattern whose rule refuses (an
+# ast-grep rule in the caller's `.retired-patterns.json`). A record-only rule's new use passes. All of
+# the logic is retired-patterns/retired-patterns.mjs.
+
+on:
+  workflow_call:
+
+jobs:
+  retired-patterns:
+    name: retired patterns
+    # ubuntu-slim, since the job is thin; workflow-policy/slim-jobs.test.mjs holds it to slim's limits.
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: repo
+          # The whole history: the check reads the merge-base, however far back a pull request's base
+          # or a push's previous tip is.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The check from the commit this workflow file was called at, as pointer-check.yml takes its checker.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: filiptrivan/ci-workflows
+          ref: ${{ job.workflow_sha }}
+          path: checker
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: checker/.nvmrc
+
+      - name: Judge each use against the base
+        working-directory: repo
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A branch's first push names an all-zero previous tip, and a force push one that is no
+          # longer in history: the run then judges HEAD against its parents, and the branch's pull
+          # request judges it against its base.
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            node ../checker/retired-patterns/retired-patterns.mjs --base "$BASE"
+          else
+            echo "::notice::no base commit; the pull request's run judges the change against its base"
+            node ../checker/retired-patterns/retired-patterns.mjs
+          fi
