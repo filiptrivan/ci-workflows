@@ -258,8 +258,8 @@ request's base, or the push's previous tip, as `--base`:
 ```
 
 This repo is judged too: by its `.githooks/pre-commit`, once `scripts/setup-hooks.sh` points git
-there, and by the `size-cap` job of `.github/workflows/test.yml`, which also runs the tests,
-`node --test size-cap/size-cap.test.mjs ratchet/ratchet.test.mjs`.
+there, and by the `size-cap` job of `.github/workflows/test.yml`. Its `size cap tests` job runs
+every size cap test file, `node --test size-cap/*.test.mjs`.
 
 ## Consumer types
 
