@@ -10,6 +10,7 @@ Shared CI for our projects:
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 - the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
 - the reusable **Retired patterns** (`.github/workflows/retired-patterns.yml`): [Retired patterns](#retired-patterns).
+- the **Failing items** reader (`failing-items/run.mjs`): a check's command, its red items printed (its header).
 
 ## What the gate does
 

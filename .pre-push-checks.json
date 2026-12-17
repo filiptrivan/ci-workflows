@@ -57,6 +57,11 @@
       "command": "node --test no-task-lists/*.test.mjs"
     },
     {
+      "name": "failing items tests",
+      "fast": false,
+      "command": "node --test failing-items/*.test.mjs"
+    },
+    {
       "name": "size cap",
       "fast": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",
