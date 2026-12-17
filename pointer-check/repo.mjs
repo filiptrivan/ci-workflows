@@ -242,9 +242,10 @@ export class Repo {
       const text = this.read(file) ?? "";
       const own = headingTargetsIn(text);
       const glossary = this.glossaryOf(file);
+      const index = posix.join(posix.dirname(posix.dirname(file)), "GLOSSARY.md");
       const targets = glossary
         ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
-        : this.isGlossaryGroup(file)
+        : this.glossaryOf(index)?.groups.includes(file)
           ? [...own.filter((target) => target.isHeading), ...headwordTargetsIn(text)]
           : own;
       this.headingTargetsByFile.set(file, targets);
@@ -252,18 +253,11 @@ export class Repo {
     return this.headingTargetsByFile.get(file);
   }
 
-  // A group file of a glossary: a Markdown file directly in a `glossary/` folder that has a
-  // `GLOSSARY.md` beside it (glossaryOf).
-  isGlossaryGroup(file) {
-    const folder = posix.dirname(file);
-    if (posix.basename(folder) !== "glossary" || extensionOf(file) !== "md") return false;
-    return this.fileSet.has(posix.join(posix.dirname(folder), "GLOSSARY.md"));
-  }
-
   // The glossary a Markdown file is the index of. A file named `GLOSSARY.md` with a `glossary/`
   // folder beside it is one, and a pointer to it names a term wherever its entry is: its targets
   // are the headwords of each group file directly in that folder, and its Old name list's rows come
-  // from `glossary/old-names.json` and each `glossary/old-names/*.json`. Undefined when the file is
+  // from `glossary/old-names.json` and each `glossary/old-names/*.json`; `groups` lists the group
+  // files. Undefined when the file is
   // no glossary's index, or that folder holds no group file.
   glossaryOf(file) {
     if (posix.basename(file) !== "GLOSSARY.md") return undefined;
@@ -280,7 +274,11 @@ export class Repo {
         file,
         groups.length === 0
           ? undefined
-          : { headwords: read(groups).flatMap((text) => headwordTargetsIn(text)), oldNames: oldNameRowsIn(read(lists)) },
+          : {
+              groups,
+              headwords: read(groups).flatMap((text) => headwordTargetsIn(text)),
+              oldNames: oldNameRowsIn(read(lists)),
+            },
       );
     }
     return this.glossaries.get(file);
