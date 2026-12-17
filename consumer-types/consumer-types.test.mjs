@@ -288,3 +288,52 @@ test("a bad manifest stops the command with exit 2, naming what is wrong", () =>
   assert.equal(status, 2, out);
   assert.match(out, /consumer-types\.json: "refs" is a list of one or more ref names/);
 });
+
+test("a consumer given with its refs is checked at those refs, whatever its working tree holds", async () => {
+  // The working tree lost its manifest, as a Merge queue checks clone made before the manifest
+  // keeps the working tree of its day; the ref "main" holds the manifest.
+  const dir = consumer();
+  rmSync(join(dir, MANIFEST));
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir, refs: ["main"] }]);
+
+  assert.deepEqual(
+    findings.map(({ ref, file, line, field }) => ({ ref, file, line, field })),
+    [{ ref: "main", file: "src/read.ts", line: 3, field: "name" }],
+  );
+});
+
+test("a ref with no manifest, of a consumer given with its refs, is not checked", async () => {
+  const dir = consumer();
+  git(dir, "checkout", "--quiet", "--orphan", "bare");
+  git(dir, "rm", "--quiet", "-r", "--force", ".");
+  write(dir, { "README.md": "no manifest\n" });
+  git(dir, "add", "--all");
+  git(dir, "commit", "--quiet", "--message", "no manifest");
+  git(dir, "checkout", "--quiet", "main");
+
+  const findings = await check({ "openapi/api.json": description({ fields: { id: "integer", title: "string" } }) }, [{ repo: "shop", dir, refs: ["bare"] }]);
+
+  assert.deepEqual(findings, []);
+});
+
+test("the check command reads the refs after a consumer's @, and the descriptions their manifests name", () => {
+  const api = provider(description({ fields: { id: "integer", title: "string" } }));
+  const dir = consumer();
+  rmSync(join(dir, MANIFEST));
+
+  const { status, out } = cli("check", "--provider", api.dir, `shop=${dir}@main`);
+
+  assert.equal(status, 1, out);
+  assert.match(out, /^shop main src\/read\.ts:3 name\n/);
+});
+
+test("the check command refuses a consumer whose @ names no ref", () => {
+  const api = provider(description());
+  const dir = consumer();
+
+  const { status, out } = cli("check", "--provider", api.dir, `shop=${dir}@`);
+
+  assert.equal(status, 2, out);
+  assert.match(out, /names no ref after its @/);
+});
