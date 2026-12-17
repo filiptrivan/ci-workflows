@@ -30,7 +30,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { plural } from "../ratchet/cli.mjs";
+import { breakItemLine, plural } from "../ratchet/cli.mjs";
 import { ownChanges } from "../own-changes/own-changes.mjs";
 import { baseReading, judgeReading } from "../ratchet/readings.mjs";
 import { CannotRun, changeAndBases, git, pathsUnder, textAt } from "../ratchet/trees.mjs";
@@ -225,10 +225,12 @@ export function mutationScore({ repo, trees, message = "", read = baseReading })
   const stored = base ? read(repo, base) : { reading: null, commit: null, line: `read no ${repo} reading: the change has no merge-base` };
   const scores = scoresOf(trees.change);
   for (const area of Object.keys(stored.reading?.scores ?? {})) scores[area] ??= { score: null, killedOnlyScore: null };
+  // Each refused fall is a Failing item on its area's score file, in the form a Merge queue reads.
   const { pass, lines, refused } = judgeScores({ stored, scores, commits: stored.reading ? commitsOf(trees, message) : [] });
   const summary = pass ? `${NAME}: no score fell against ${trees.change.name}'s merge-base\n` : `${NAME}: ${plural(refused.length, "fall")}\n`;
-  return { pass, out: lines.map((line) => `${line}\n`).join("") + summary };
+  return { pass, out: lines.map((line) => `${line}\n`).join("") + refused.map(({ id, value }) => breakItemLine(NAME, { id: scoreFile(id), value })).join("") + summary };
 }
+
 
 /** The run of the check on the options `argv`: its exit code (the header). */
 export function main(argv) {
