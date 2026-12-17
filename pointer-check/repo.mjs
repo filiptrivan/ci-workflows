@@ -235,16 +235,29 @@ export class Repo {
   // What a heading pointer lands on in a Markdown file; a glossary's index adds its headwords.
   // An index's own targets are its group rows, and each ranks as a heading. So a group outranks a
   // term of the same name, as the group's `###` heading did before the index became a table.
+  // A group file's own targets are its headings and headwords: a term a definition wraps to open
+  // a line mentions the term, and would make its headword ambiguous.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
-      const own = headingTargetsIn(this.read(file) ?? "");
+      const text = this.read(file) ?? "";
+      const own = headingTargetsIn(text);
       const glossary = this.glossaryOf(file);
       const targets = glossary
         ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
-        : own;
+        : this.isGlossaryGroup(file)
+          ? [...own.filter((target) => target.isHeading), ...headwordTargetsIn(text)]
+          : own;
       this.headingTargetsByFile.set(file, targets);
     }
     return this.headingTargetsByFile.get(file);
+  }
+
+  // A group file of a glossary: a Markdown file directly in a `glossary/` folder that has a
+  // `GLOSSARY.md` beside it (glossaryOf).
+  isGlossaryGroup(file) {
+    const folder = posix.dirname(file);
+    if (posix.basename(folder) !== "glossary" || extensionOf(file) !== "md") return false;
+    return this.fileSet.has(posix.join(posix.dirname(folder), "GLOSSARY.md"));
   }
 
   // The glossary a Markdown file is the index of. A file named `GLOSSARY.md` with a `glossary/`
