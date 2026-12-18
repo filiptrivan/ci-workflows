@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 import { readingPath } from "../ratchet/readings.mjs";
 import { isTestPath, judgeScores, ratchetBackOf } from "./mutation-score.mjs";
 
@@ -79,6 +80,13 @@ test("a fall with no trailer is refused", (t) => {
     assert.match(output, /^mutation score: read the umbrella reading of [0-9a-f]{12} \(the merge-base\)/);
     assert.match(output, /mutation score: stock is 58 % \(killed only 55 %\); on the merge-base: 60 % \(killed only 55 %\) in the reading of [0-9a-f]{12}\.\n\nA Mutation score falls only when a test goes or changes on purpose/);
     assert.match(output, /mutation score: 1 fall\n$/);
+  }
+});
+
+test("a refused fall prints its area's score file as a Failing item, in the form a Merge queue reads", (t) => {
+  for (const { output } of bothCalls(repo(t, { "mutation-scores/stock.json": area(58, 55) }), "chore: a lower score\n")) {
+    const items = output.split("\n").filter((line) => line.startsWith(FAILING_ITEM_PREFIX));
+    assert.deepEqual(items.map((line) => JSON.parse(line.slice(FAILING_ITEM_PREFIX.length))), [{ kind: "file", file: "mutation-scores/stock.json", name: "mutation score", message: "58 % (killed only 55 %)" }]);
   }
 });
 
