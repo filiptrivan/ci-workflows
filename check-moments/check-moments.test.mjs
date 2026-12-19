@@ -86,3 +86,15 @@ test("commandAt gives a check's one command at every moment, or the command it n
   assert.throws(() => checksAt(MANIFEST, "lunch", DOCS), /no moment lunch/);
   assert.deepEqual(MOMENTS, ["factory-commit", "commit", "close", "hand-over", "push"]);
 });
+
+// This repo's own manifest (ticket pacms-workspace#5585): its tests are short, so the hand-over runs
+// every one of them, and the size cap, whichever file a change touches.
+test("this repo's own manifest runs every check at the hand-over, for a check's change and for a workflow's", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const own = JSON.parse(await readFile(new URL("../.pre-push-checks.json", import.meta.url), "utf8"));
+  const all = own.checks.map(({ name }) => name);
+
+  for (const paths of [["check-moments/check-moments.mjs"], [".github/workflows/test.yml"]]) {
+    assert.deepEqual(checksAt(own, "hand-over", paths).map(({ name }) => name), all, paths[0]);
+  }
+});
