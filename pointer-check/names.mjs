@@ -2,7 +2,7 @@
 // A name only a comment, a log message or a migration's column string still mentions is gone from
 // code, which is how a rename is caught.
 
-import { IDENTIFIER, languageOf } from "./scan.mjs";
+import { flatCopy, IDENTIFIER, languageOf } from "./scan.mjs";
 
 const NAME = new RegExp(IDENTIFIER, "g");
 const TYPE_KEYWORD = "(?:class|interface|record(?:\\s+(?:struct|class))?|struct)";
@@ -36,10 +36,10 @@ export function nameIndex(files, readAll) {
   const partials = new Set();
   const bases = new Map();
   const copies = new Map();
-  // One flat copy of each name: a match is a slice, and would keep its whole file in memory.
+  // One flatCopy of each name, shared by every index.
   const own = (name) => {
     let copy = copies.get(name);
-    if (copy === undefined) copies.set((copy = Buffer.from(name, "latin1").toString("latin1")), copy);
+    if (copy === undefined) copies.set((copy = flatCopy(name)), copy);
     return copy;
   };
   const add = (index, found, file) => {
@@ -108,7 +108,7 @@ function usedTogether(index, names) {
   return first.some((file) => sets.every((files) => files.has(file)));
 }
 
-function push(map, key, value) {
+export function push(map, key, value) {
   const list = map.get(key);
   if (list) list.push(value);
   else map.set(key, [value]);

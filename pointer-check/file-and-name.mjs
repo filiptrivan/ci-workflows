@@ -34,7 +34,7 @@
 
 import { posix } from "node:path";
 import { MODULE_SUFFIXES } from "./repo.mjs";
-import { IDENTIFIER, SPAN } from "./scan.mjs";
+import { flatCopy, IDENTIFIER, SPAN } from "./scan.mjs";
 
 const NAME_SPAN = new RegExp(`^(${IDENTIFIER})(?:\\(\\))?$`);
 const NAME = new RegExp(IDENTIFIER, "g");
@@ -265,12 +265,15 @@ const FACTS = new WeakMap();
 
 // One code file's declarations, exports, `export * from` specifiers, same-name imports (name to
 // specifier), the names its code and strings use outside its imports, and the names it is a home
-// of for step 4; undefined for a file whose language holds no names.
-function factsOf(owner, path, { languageOf, declaration }) {
+// of for step 4; undefined for a file whose language holds no names. With `keep` false, facts not
+// cached yet are read and not cached: the index of every file's homes keeps none.
+function factsOf(owner, path, { languageOf, declaration }, { keep = true } = {}) {
   if (!FACTS.has(owner)) FACTS.set(owner, new Map());
   const cache = FACTS.get(owner);
-  if (!cache.has(path)) cache.set(path, readFacts(owner, path, { languageOf, declaration }));
-  return cache.get(path);
+  if (cache.has(path)) return cache.get(path);
+  const facts = readFacts(owner, path, { languageOf, declaration });
+  if (keep) cache.set(path, facts);
+  return facts;
 }
 
 function readFacts(owner, path, { languageOf, declaration }) {
@@ -329,12 +332,10 @@ function declarersOf(owner, context) {
   if (!DECLARERS.has(owner)) {
     const declarers = new Map();
     for (const file of owner.scanned) {
-      // Not kept: the facts of every file are the memory this index saves.
-      for (const name of (FACTS.get(owner)?.get(file) ?? readFacts(owner, file, context))?.homes ?? []) {
+      for (const name of factsOf(owner, file, context, { keep: false })?.homes ?? []) {
         const list = declarers.get(name);
         if (list) list.push(file);
-        // A flat copy: a match is a slice, and would keep its whole file in memory.
-        else declarers.set(Buffer.from(name, "latin1").toString("latin1"), [file]);
+        else declarers.set(flatCopy(name), [file]);
       }
     }
     DECLARERS.set(owner, declarers);

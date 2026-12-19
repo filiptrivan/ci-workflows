@@ -9,7 +9,7 @@ import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
 import { MissingRefError, Tree } from "./tree.mjs";
-import { nameIndex, resolveSymbol } from "./names.mjs";
+import { nameIndex, push, resolveSymbol } from "./names.mjs";
 import { extensionOf, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
@@ -287,7 +287,7 @@ export class Repo {
     return false;
   }
 
-  // The names code declares and uses (names.mjs), built on first use.
+  // See names.mjs `nameIndex`.
   get names() {
     this._names ??= nameIndex(
       this.scanned.filter((file) => languageOf(file)?.names),
@@ -296,7 +296,7 @@ export class Repo {
     return this._names;
   }
 
-  // 1 when a symbol pointer's text resolves, else 0 (names.mjs `resolveSymbol`).
+  // See names.mjs `resolveSymbol`.
   resolveSymbol(text) {
     return resolveSymbol(this.names, text);
   }
@@ -346,10 +346,4 @@ function linkedFiles(files, links) {
     }
   }
   return linked;
-}
-
-function push(map, key, value) {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
 }

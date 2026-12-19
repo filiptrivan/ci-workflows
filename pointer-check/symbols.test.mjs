@@ -127,8 +127,6 @@ test("a name a workflow's own code uses is in use", () => {
   assert.deepEqual(check(dir).lines, [".github/workflows/gate.yml:3: `never()` resolves to nothing"]);
 });
 
-// The history lint: a repo whose config names its teammates refuses history in its resident files.
-
 test("names resolve in every file of a repo read in batches, and two names count as used together only in one file", () => {
   const files = {};
   for (let i = 0; i < 250; i++) files[`src/f${String(i).padStart(3, "0")}.ts`] = `export const filler${i} = ${i};\n`;
@@ -141,3 +139,5 @@ test("names resolve in every file of a repo read in batches, and two names count
     "docs/live.md:1: `Ledger.close` resolves to nothing",
   ]);
 });
+
+// The history lint: a repo whose config names its teammates refuses history in its resident files.

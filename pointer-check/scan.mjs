@@ -8,6 +8,12 @@ const SNAPSHOT_HEADER = /^(>\s*)?Snapshot as of \d{4}-\d{2}-\d{2}\b/;
 
 export const IDENTIFIER = "[A-Za-z_$][\\w$]*";
 
+// A flat copy of a matched name, to keep in an index: a match is a slice, and would keep its whole
+// file in memory. Latin-1 holds every character of an IDENTIFIER.
+export function flatCopy(name) {
+  return Buffer.from(name, "latin1").toString("latin1");
+}
+
 // How comments are written, per extension. `names` marks a language whose code declares and uses
 // the names a symbol pointer resolves against; config, style and markup files only carry comments.
 const LANGUAGES = [

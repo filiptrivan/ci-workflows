@@ -23,6 +23,18 @@ test("a pointer in code is only read from comments", () => {
   assert.deepEqual(check(dir).lines, ["src/a.ts:2: `src/also-gone.ts` resolves to nothing"]);
 });
 
+test("a slash after white space, a tab or a no-break space too, starts a regex by the character before the space; a control character is no space", () => {
+  const dir = repo({
+    "src/tab.ts": 'const a =\t/"/; // see goneAfterTab\n',
+    "src/nbsp.ts": 'const b =\u00a0/"/; // see goneAfterNoBreakSpace\n',
+    "src/control.ts": 'const c =\u0001/"/; // see hiddenInString\n',
+  });
+  assert.deepEqual(check(dir).lines, [
+    "src/nbsp.ts:1: `goneAfterNoBreakSpace` resolves to nothing",
+    "src/tab.ts:1: `goneAfterTab` resolves to nothing",
+  ]);
+});
+
 test("the default exempt directories and a snapshot-headed file are skipped", () => {
   const dir = repo({
     "docs/adr/0001-x.md": "# 0001. X\n\nWe chose `src/gone.ts`.\n",
