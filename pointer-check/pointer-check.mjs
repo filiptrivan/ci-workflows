@@ -71,7 +71,7 @@
 // This file is the command: its options, the files --staged selects, and the report. Its parts:
 //   check.mjs          the run over a checkout
 //   scan.mjs           which parts of a file are prose
-//   repo.mjs           the checkout's indexes
+//   repo.mjs           the checkout's indexes, with names.mjs for the names code declares and uses
 //   sibling-tree.mjs   a sibling read at a tree
 //   pointers.mjs       the pointers in a line, with headings.mjs and file-and-name.mjs
 //   history-lint.mjs   the history notes
