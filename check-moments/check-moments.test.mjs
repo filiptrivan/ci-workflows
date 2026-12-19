@@ -67,13 +67,15 @@ test("hand-over gives exactly the rows marked handOver, each with its own hand-o
   assert.equal(commandAt(marked({ command: "all", commands: { "hand-over": "changed" } }), "factory-commit"), "all");
 });
 
-test("a row's writes is read, and kept with the row; writes that are no list of regular expressions refuse the manifest at every moment", () => {
+test("a row's writes is read, and kept with the row; writes that are no list of regular expressions, or a hand-over command on a row not marked, refuse the manifest at every moment", () => {
   const [build] = checksAt(MANIFEST, "hand-over", BACKEND);
   assert.deepEqual(build.writes, ["^Backend/openapi/.*\\.json$"]);
   for (const writes of ["^Backend/openapi/", [], ["^Backend/["], [7]]) {
     const manifest = { checks: [{ name: "build", command: "build", handOver: true, writes }] };
-    for (const moment of MOMENTS) assert.throws(() => checksAt(manifest, moment, BACKEND), /check build's writes is no non-empty list of regular expressions/, `${JSON.stringify(writes)} at ${moment}`);
+    for (const moment of MOMENTS) assert.throws(() => checksAt(manifest, moment, BACKEND), /check build's writes\b/, `${JSON.stringify(writes)} at ${moment}`);
   }
+  const unmarked = { checks: [{ name: "build", command: "build", commands: { "hand-over": "build --release" } }] };
+  assert.throws(() => checksAt(unmarked, "push", BACKEND), /check build\b.*\bhand-over\b.*"handOver"/);
 });
 
 test("commandAt gives a check's one command at every moment, or the command it names for that moment, else null, and an unknown moment throws", () => {

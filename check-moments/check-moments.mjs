@@ -13,8 +13,7 @@ export const MOMENTS = ["factory-commit", "commit", "close", "hand-over", "push"
 // Whether a check runs at a moment, by the manifest's `fast`, `hook` and `handOver`. A factory
 // commit runs only the fast checks. Any other commit runs the fast checks and the `hook` checks, as
 // pre-commit always did. A close runs the slow `hook` checks, since the landing push reads their
-// markers. A hand-over runs the checks marked `handOver`, on the change merged with its Base
-// branch's tip. A push runs every check.
+// markers. A hand-over runs the checks marked `handOver`. A push runs every check.
 const RUNS = {
   "factory-commit": ({ fast }) => fast === true,
   commit: ({ fast, hook }) => fast === true || hook === true,
@@ -49,12 +48,12 @@ const isPattern = (value) => {
   }
 };
 
-// A row's `writes`: the files its check writes, as patterns like those of `reaches`. Nothing reads
-// them yet: the Merge command commits those files (pacms-workspace#5587). Read here, so a wrong one
-// refuses the manifest at once, as the umbrella's reader refuses it (pre-push-check-manifest.mjs).
-function mustHaveWrites({ name, writes }) {
-  if (writes === undefined) return;
-  if (!Array.isArray(writes) || !writes.length || !writes.every(isPattern)) throw new Error(`check ${name}'s writes is no non-empty list of regular expressions`);
+// A row's `writes` and hand-over command, refused when wrong, as the umbrella's reader refuses them
+// (scripts/deploy-watch/pre-push-check-manifest.mjs). `writes` names the files its check writes, as
+// patterns like those of `reaches`. The Merge command commits them (pacms-workspace#5587).
+function mustBeRead({ name, writes, commands, handOver }) {
+  if (writes !== undefined && (!Array.isArray(writes) || !writes.length || !writes.every(isPattern))) throw new Error(`check ${name}'s writes is no non-empty list of regular expressions`);
+  if (commands?.["hand-over"] && handOver !== true) throw new Error(`check ${name} names a hand-over command, but is not marked "handOver": true`);
 }
 
 const reached = ({ reaches }, paths) => !reaches || paths.some((path) => reaches.some((pattern) => new RegExp(pattern).test(path)));
@@ -62,12 +61,12 @@ const reached = ({ reaches }, paths) => !reaches || paths.some((path) => reaches
 /**
  * The checks of `manifest` (`{ checks }`, parsed) that `moment` runs where `paths` changed, in the
  * manifest's order. Each is as written, with `command` set to its command at the moment. A check
- * with no `reaches` is reached by any paths. Throws on an unknown moment, and on a row whose
- * `writes` is no non-empty list of regular expressions.
+ * with no `reaches` is reached by any paths. Throws on an unknown moment, and on a row that
+ * `mustBeRead` refuses.
  */
 export function checksAt(manifest, moment, paths) {
   mustBeMoment(moment);
-  manifest.checks.forEach(mustHaveWrites);
+  manifest.checks.forEach(mustBeRead);
   return manifest.checks
     .filter((check) => RUNS[moment](check) && reached(check, paths))
     .map((check) => ({ ...check, command: commandAt(check, moment) }))
