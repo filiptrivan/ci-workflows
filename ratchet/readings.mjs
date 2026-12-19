@@ -33,10 +33,10 @@ import { CannotRun } from "./trees.mjs";
  * the Merge queue over the network: the queue may run on another server (the umbrella's
  * scripts/merge-queue/kept-copy.mjs KEPT_READINGS_DIR; its ADR 0387 decision 4).
  */
-export const FACTORY_COPY_DIR = "/home/factory/.local/state/agent-box/merge-queue/readings";
+export const KEPT_READINGS_DIR = "/home/factory/.local/state/agent-box/merge-queue/readings";
 
 /** The store a measured rule reads: RATCHET_READINGS_DIR, which the queue's own checks set to its store, else the Factory box's copy. */
-export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? FACTORY_COPY_DIR;
+export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? KEPT_READINGS_DIR;
 
 /** The folder of the gate's times in a store. */
 export const GATES_FOLDER = "gates";
