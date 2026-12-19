@@ -74,6 +74,12 @@
       "command": "node --test failing-items/*.test.mjs"
     },
     {
+      "name": "changed tests tests",
+      "fast": false,
+      "handOver": true,
+      "command": "node --test changed-tests/*.test.mjs"
+    },
+    {
       "name": "size cap",
       "fast": true,
       "handOver": true,
