@@ -128,3 +128,16 @@ test("a name a workflow's own code uses is in use", () => {
 });
 
 // The history lint: a repo whose config names its teammates refuses history in its resident files.
+
+test("names resolve in every file of a repo read in batches, and two names count as used together only in one file", () => {
+  const files = {};
+  for (let i = 0; i < 250; i++) files[`src/f${String(i).padStart(3, "0")}.ts`] = `export const filler${i} = ${i};\n`;
+  files["src/f001.ts"] = "export const early = Stripe.charge;\n";
+  files["src/f150.ts"] = "export class Ledger { settle() { return 1; } }\nexport const lateUse = Stripe.refund;\n";
+  files["docs/live.md"] =
+    "`Ledger.settle`, `Stripe.charge`, `Stripe.refund`, `filler249`, `Stripe.balance` and `Ledger.close`.\n";
+  assert.deepEqual(check(repo(files)).lines, [
+    "docs/live.md:1: `Stripe.balance` resolves to nothing",
+    "docs/live.md:1: `Ledger.close` resolves to nothing",
+  ]);
+});

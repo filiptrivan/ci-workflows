@@ -5,7 +5,7 @@
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileAndNamePointers } from "./file-and-name.mjs";
 import { headingPointerAfter } from "./headings.mjs";
-import { DECLARATION } from "./repo.mjs";
+import { DECLARATION } from "./names.mjs";
 import { extensionOf, IDENTIFIER, languageOf, maskSpans, SPAN } from "./scan.mjs";
 
 // A bare `name.ext` is a file path only with one of these. Left out are served URLs (`robots.txt`,

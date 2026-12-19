@@ -9,7 +9,8 @@ import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
 import { MissingRefError, Tree } from "./tree.mjs";
-import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
+import { nameIndex, resolveSymbol } from "./names.mjs";
+import { extensionOf, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
 export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].flatMap((extension) => [
@@ -17,22 +18,6 @@ export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].f
   `/index.${extension}`,
 ]);
 
-const NAME = new RegExp(IDENTIFIER, "g");
-const TYPE_KEYWORD = "(?:class|interface|record(?:\\s+(?:struct|class))?|struct)";
-// What a declared class, interface, record or struct extends or implements.
-const HERITAGE = new RegExp(
-  `\\b${TYPE_KEYWORD}\\s+(${IDENTIFIER})(?:<[^>{]*>)?(?:\\([^)]*\\))?\\s*(?::|extends|implements)\\s*([^{;=]+)`,
-  "g",
-);
-// A name a file declares: a type, namespace, function or binding keyword before it, or a key that
-// opens an object type (`StorefrontProductDTO: {` in generated OpenAPI types).
-export const DECLARATION = new RegExp(
-  `\\b(?:${TYPE_KEYWORD}|enum|type|namespace|module|function\\*?|def|const|let|var)\\s+(${IDENTIFIER})|^\\s*(${IDENTIFIER})\\??\\s*:\\s*\\{`,
-  "gm",
-);
-// A C# partial type: a source generator may add members in a part no tracked file holds.
-const PARTIAL = new RegExp(`\\bpartial\\s+${TYPE_KEYWORD}\\s+(${IDENTIFIER})`, "g");
-const MAX_HERITAGE_DEPTH = 5;
 const STOPWORDS = new Set(
   "the and for its are was not but with from into that this than then them they our one all any can each has had have who why how what when where which while".split(
     " ",
@@ -302,68 +287,18 @@ export class Repo {
     return false;
   }
 
-  // Per code file, the names its code uses (with comments and strings blanked, and, separately,
-  // with strings kept), the string literals that are exactly a name, the types it declares, which
-  // of them are partial, and what each extends. A name only a comment, a log message or a
-  // migration's column string still mentions is gone from code, which is how a rename is caught.
+  // The names code declares and uses (names.mjs), built on first use.
   get names() {
-    if (!this._names) {
-      const code = [];
-      const withStrings = [];
-      const literals = [];
-      const declares = new Map();
-      const partials = new Set();
-      const bases = new Map();
-      const named = this.scanned.filter((file) => languageOf(file)?.names);
-      const texts = this.readAll(named);
-      named.forEach((file, at) => {
-        const language = languageOf(file);
-        const text = texts[at];
-        if (text === undefined) return;
-        const scanned = language.scan(text);
-        const index = code.length;
-        code.push(new Set(scanned.code.match(NAME) ?? []));
-        withStrings.push(new Set(scanned.withStrings.match(NAME) ?? []));
-        literals.push(new Set(scanned.literals));
-        for (const match of scanned.code.matchAll(DECLARATION)) push(declares, match[1] ?? match[2], index);
-        for (const match of scanned.code.matchAll(PARTIAL)) partials.add(match[1]);
-        for (const match of scanned.code.matchAll(HERITAGE)) {
-          for (const base of match[2].split(/,|\bextends\b|\bimplements\b/)) {
-            const name = base.trim().match(new RegExp(`^${IDENTIFIER}`))?.[0];
-            if (name) push(bases, match[1], name);
-          }
-        }
-      });
-      this._names = { code, withStrings, literals, declares, partials, bases };
-    }
+    this._names ??= nameIndex(
+      this.scanned.filter((file) => languageOf(file)?.names),
+      (paths) => this.readAll(paths),
+    );
     return this._names;
   }
 
-  // `Type.member`: true when a file declaring the type, or one of ours it extends, uses the member;
-  // undefined when the type is not ours at all. A type extending one we do not declare (Spiderly's
-  // `BusinessObject<long>`), or a partial one, may get the member from code no tracked file holds,
-  // so there it is enough that our code uses the type and the member together somewhere.
-  memberOf(type, member, depth = 0) {
-    const { code, declares, partials, bases } = this.names;
-    const files = declares.get(type);
-    if (!files) return undefined;
-    if (files.some((file) => code[file].has(member))) return true;
-    let unseen = partials.has(type);
-    for (const base of depth < MAX_HERITAGE_DEPTH ? (bases.get(type) ?? []) : []) {
-      const found = this.memberOf(base, member, depth + 1);
-      if (found) return true;
-      if (found === undefined) unseen = true;
-    }
-    return unseen && usedTogether(code, [type, member]);
-  }
-
-  // Only the head and its first member are checked: `Category.Products.Any()` goes on into a
-  // library's API, which no declaration of ours can vouch for.
+  // 1 when a symbol pointer's text resolves, else 0 (names.mjs `resolveSymbol`).
   resolveSymbol(text) {
-    const [head, member] = text.replace(/\(.*\)$/, "").split(".");
-    const { code, withStrings, literals, declares } = this.names;
-    if (!member) return Number(declares.has(head) || usedTogether(code, [head]) || usedTogether(literals, [head]));
-    return Number(this.memberOf(head, member) ?? usedTogether(withStrings, [head, member]));
+    return resolveSymbol(this.names, text);
   }
 
   get adrs() {
@@ -411,10 +346,6 @@ function linkedFiles(files, links) {
     }
   }
   return linked;
-}
-
-function usedTogether(files, names) {
-  return files.some((tokens) => names.every((name) => tokens.has(name)));
 }
 
 function push(map, key, value) {

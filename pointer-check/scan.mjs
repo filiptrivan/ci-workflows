@@ -57,31 +57,58 @@ export function readText(path) {
 
 function lineStarts(text) {
   const starts = [0];
-  for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
   return starts;
+}
+
+const WHOLE_NAME = new RegExp(`^${IDENTIFIER}$`);
+
+// The text with each character but a line break made a space, so every offset and line stays.
+function blank(text) {
+  return text.includes("\n") ? text.split("\n").map((line) => " ".repeat(line.length)).join("\n") : " ".repeat(text.length);
+}
+
+// The text with each range, sorted by start, blanked.
+function blanked(text, ranges) {
+  const parts = [];
+  let last = 0;
+  for (const [from, to] of ranges) {
+    parts.push(text.slice(last, from), blank(text.slice(from, to)));
+    last = to;
+  }
+  parts.push(text.slice(last));
+  return parts.join("");
 }
 
 // What every scanner returns, from the comment and string ranges it found: the comments, one
 // entry per line a comment touches; the code with every comment and string blanked; the code with
 // only the comments blanked; and the string literals that are exactly a name. Scanners are
-// approximate on purpose: a mis-scanned line costs a missed pointer at worst.
+// approximate on purpose: a mis-scanned line costs a missed pointer at worst. The last three are
+// built on first read, since prose reads only the comments.
 function collect(text, ranges, strings = []) {
+  let code;
+  let withStrings;
+  let literals;
+  return {
+    comments: commentsIn(text, ranges),
+    get code() {
+      return (code ??= blanked(text, [...ranges, ...strings].sort((a, b) => a[0] - b[0])));
+    },
+    get withStrings() {
+      return (withStrings ??= blanked(text, ranges));
+    },
+    get literals() {
+      return (literals ??= strings
+        .map(([from, to]) => /^(["'`])(.*)\1$/s.exec(text.slice(from, to))?.[2])
+        .filter((inner) => inner !== undefined && WHOLE_NAME.test(inner)));
+    },
+  };
+}
+
+function commentsIn(text, ranges) {
   const starts = lineStarts(text);
   const comments = [];
-  let code = "";
-  let last = 0;
-  let withStrings = "";
-  let lastComment = 0;
   for (const [from, to] of ranges) {
-    withStrings += text.slice(lastComment, from) + text.slice(from, to).replace(/[^\n]/g, " ");
-    lastComment = to;
-  }
-  withStrings += text.slice(lastComment);
-  const blanked = [...ranges.map((range) => [...range, true]), ...strings].sort((a, b) => a[0] - b[0]);
-  for (const [from, to, comment] of blanked) {
-    code += text.slice(last, from) + text.slice(from, to).replace(/[^\n]/g, " ");
-    last = to;
-    if (!comment) continue;
     let line = upperBound(starts, from) - 1;
     let cursor = from;
     while (cursor < to) {
@@ -91,11 +118,7 @@ function collect(text, ranges, strings = []) {
       cursor = lineEnd + 1;
     }
   }
-  code += text.slice(last);
-  const literals = strings
-    .map(([from, to]) => /^(["'`])(.*)\1$/s.exec(text.slice(from, to))?.[2])
-    .filter((inner) => inner !== undefined && new RegExp(`^${IDENTIFIER}$`).test(inner));
-  return { comments, code, withStrings, literals };
+  return comments;
 }
 
 function upperBound(sorted, value) {
@@ -165,7 +188,8 @@ function scanC(text, { slash, hash, dashes }) {
       previous = "/";
       continue;
     }
-    if (!/\s/.test(char)) previous = char;
+    // The same test as `!/\s/.test(char)`, without the regex for printable ASCII, the common case.
+    if (char > " " && char < "\x7f" ? true : !/\s/.test(char)) previous = char;
     i++;
   }
   return collect(text, ranges, strings);

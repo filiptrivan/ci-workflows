@@ -269,15 +269,18 @@ const FACTS = new WeakMap();
 function factsOf(owner, path, { languageOf, declaration }) {
   if (!FACTS.has(owner)) FACTS.set(owner, new Map());
   const cache = FACTS.get(owner);
-  if (!cache.has(path)) {
-    const language = languageOf(path);
-    const text = language?.names ? owner.read(path) : undefined;
-    cache.set(path, text === undefined ? undefined : parse(language.scan(text), declaration, SCRIPT_FILE.test(path)));
-  }
+  if (!cache.has(path)) cache.set(path, readFacts(owner, path, { languageOf, declaration }));
   return cache.get(path);
 }
 
+function readFacts(owner, path, { languageOf, declaration }) {
+  const language = languageOf(path);
+  const text = language?.names ? owner.read(path) : undefined;
+  return text === undefined ? undefined : parse(language.scan(text), declaration, SCRIPT_FILE.test(path));
+}
+
 function parse({ code, withStrings }, declaration, script) {
+  let uses;
   const declares = new Set();
   for (const match of code.matchAll(declaration)) declares.add(match[1] ?? match[2]);
   const exports = new Set();
@@ -304,7 +307,7 @@ function parse({ code, withStrings }, declaration, script) {
   for (const match of code.matchAll(EXPORT_DECLARATION)) exports.add(match[1]);
   const homes = script ? new Set([...exports].filter((name) => declares.has(name))) : declares;
   if (script) for (const match of code.matchAll(TOP_LEVEL)) homes.add(match[1]);
-  return { declares, exports, starFrom, imports, uses: new Set(outside.match(NAME) ?? []), homes };
+  return { declares, exports, starFrom, imports, get uses() { return (uses ??= new Set(outside.match(NAME) ?? [])); }, homes };
 }
 
 // The tracked file a relative or workspace-package specifier lands on, the way a bundler tries it;
@@ -326,10 +329,12 @@ function declarersOf(owner, context) {
   if (!DECLARERS.has(owner)) {
     const declarers = new Map();
     for (const file of owner.scanned) {
-      for (const name of factsOf(owner, file, context)?.homes ?? []) {
+      // Not kept: the facts of every file are the memory this index saves.
+      for (const name of (FACTS.get(owner)?.get(file) ?? readFacts(owner, file, context))?.homes ?? []) {
         const list = declarers.get(name);
         if (list) list.push(file);
-        else declarers.set(name, [file]);
+        // A flat copy: a match is a slice, and would keep its whole file in memory.
+        else declarers.set(Buffer.from(name, "latin1").toString("latin1"), [file]);
       }
     }
     DECLARERS.set(owner, declarers);
