@@ -6,17 +6,20 @@
 // every check its paths reach: the safe side.
 
 // The moments: a factory session's commit (PACMS_COMMIT_MOMENT=factory, which a Push subagent's
-// commit sets too), any other session's commit, a ticket's close, and a push.
-export const MOMENTS = ["factory-commit", "commit", "close", "push"];
+// commit sets too), any other session's commit, a ticket's close, the Merge command's hand-over
+// (umbrella ADR 0385 decision 3; ticket pacms-workspace#5584), and a push.
+export const MOMENTS = ["factory-commit", "commit", "close", "hand-over", "push"];
 
-// Whether a check runs at a moment, by the manifest's `fast` and `hook`. A factory commit runs only
-// the fast checks. Any other commit runs the fast checks and the `hook` checks, as pre-commit always
-// did. A close runs the slow `hook` checks, since the landing push reads their markers. A push runs
-// every check.
+// Whether a check runs at a moment, by the manifest's `fast`, `hook` and `handOver`. A factory
+// commit runs only the fast checks. Any other commit runs the fast checks and the `hook` checks, as
+// pre-commit always did. A close runs the slow `hook` checks, since the landing push reads their
+// markers. A hand-over runs the checks marked `handOver`, on the change merged with its Base
+// branch's tip. A push runs every check.
 const RUNS = {
   "factory-commit": ({ fast }) => fast === true,
   commit: ({ fast, hook }) => fast === true || hook === true,
   close: ({ fast, hook }) => fast !== true && hook === true,
+  "hand-over": ({ handOver }) => handOver === true,
   push: () => true,
 };
 
@@ -25,14 +28,33 @@ function mustBeMoment(moment) {
 }
 
 /**
- * The command `check` runs at `moment`: its `command`, the same at every moment, or the one its
- * `commands` names for the moment (`commit` for either commit, `close`, `push`). It is null when the
- * check does not run then. Throws on an unknown moment.
+ * The command `check` runs at `moment`: the one its `commands` names for the moment (`commit` for
+ * either commit, `close`, `hand-over`, `push`), else its `command`, the same at every moment. A row
+ * marked `handOver` with no hand-over command runs its push command, else its `command`, there; a
+ * row not marked runs at no hand-over. A hand-over command may stand beside a `command`: it is the
+ * hand-over's alone. It is null when the check does not run then. Throws on an unknown moment.
  */
 export function commandAt(check, moment) {
   mustBeMoment(moment);
-  if (check.command) return check.command;
-  return check.commands?.[moment.endsWith("commit") ? "commit" : moment] ?? null;
+  if (moment === "hand-over") return check.handOver === true ? (check.commands?.["hand-over"] ?? check.commands?.push ?? check.command ?? null) : null;
+  return check.commands?.[moment.endsWith("commit") ? "commit" : moment] ?? check.command ?? null;
+}
+
+const isPattern = (value) => {
+  try {
+    new RegExp(value);
+    return typeof value === "string" && value !== "";
+  } catch {
+    return false;
+  }
+};
+
+// A row's `writes`: the files its check writes, as patterns like those of `reaches`. Nothing reads
+// them yet: the Merge command commits those files (pacms-workspace#5587). Read here, so a wrong one
+// refuses the manifest at once, as the umbrella's reader refuses it (pre-push-check-manifest.mjs).
+function mustHaveWrites({ name, writes }) {
+  if (writes === undefined) return;
+  if (!Array.isArray(writes) || !writes.length || !writes.every(isPattern)) throw new Error(`check ${name}'s writes is no non-empty list of regular expressions`);
 }
 
 const reached = ({ reaches }, paths) => !reaches || paths.some((path) => reaches.some((pattern) => new RegExp(pattern).test(path)));
@@ -40,10 +62,12 @@ const reached = ({ reaches }, paths) => !reaches || paths.some((path) => reaches
 /**
  * The checks of `manifest` (`{ checks }`, parsed) that `moment` runs where `paths` changed, in the
  * manifest's order. Each is as written, with `command` set to its command at the moment. A check
- * with no `reaches` is reached by any paths. Throws on an unknown moment.
+ * with no `reaches` is reached by any paths. Throws on an unknown moment, and on a row whose
+ * `writes` is no non-empty list of regular expressions.
  */
 export function checksAt(manifest, moment, paths) {
   mustBeMoment(moment);
+  manifest.checks.forEach(mustHaveWrites);
   return manifest.checks
     .filter((check) => RUNS[moment](check) && reached(check, paths))
     .map((check) => ({ ...check, command: commandAt(check, moment) }))
