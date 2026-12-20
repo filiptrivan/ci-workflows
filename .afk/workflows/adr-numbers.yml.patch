@@ -1,0 +1,45 @@
+diff --git a/.github/workflows/adr-numbers.yml b/.github/workflows/adr-numbers.yml
+new file mode 100644
+index 0000000..680ec32
+--- /dev/null
++++ b/.github/workflows/adr-numbers.yml
+@@ -0,0 +1,39 @@
++name: ADR numbers
++
++# Fails the caller's CI when two ADRs of its tree share a number. All of the logic is
++# adr-numbers/adr-numbers.mjs.
++
++on:
++  workflow_call:
++
++jobs:
++  adr-numbers:
++    name: adr numbers
++    # ubuntu-slim, since the job is thin; workflow-policy/slim-jobs.test.mjs holds it to slim's limits.
++    runs-on: ubuntu-slim
++    timeout-minutes: 5
++    permissions:
++      contents: read
++
++    steps:
++      # The tip alone: the check judges one tree, not a change.
++      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
++        with:
++          path: repo
++          persist-credentials: false
++
++      # The check from the commit this workflow file was called at, as pointer-check.yml takes its checker.
++      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
++        with:
++          repository: filiptrivan/ci-workflows
++          ref: ${{ job.workflow_sha }}
++          path: checker
++          persist-credentials: false
++
++      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
++        with:
++          node-version-file: checker/.nvmrc
++
++      - name: Judge every ADR's number
++        working-directory: repo
++        run: node ../checker/adr-numbers/adr-numbers.mjs

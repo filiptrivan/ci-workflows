@@ -7,6 +7,7 @@ Shared CI for our projects:
   [Pointer check](#pointer-check);
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
+- the reusable **ADR numbers** (`.github/workflows/adr-numbers.yml`): [ADR numbers](#adr-numbers).
 - the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
 - the **Mutation score** check (`mutation-score/mutation-score.mjs`): [Mutation score](#mutation-score).
 - the reusable **Retired patterns** (`.github/workflows/retired-patterns.yml`): [Retired patterns](#retired-patterns).
@@ -313,6 +314,23 @@ base, or the push's previous tip, as `--base`:
 ```yaml
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
+```
+
+## ADR numbers
+
+Fails a commit, or CI, when two files `docs/adr/NNNN-*.md` share one `NNNN`. It judges the whole
+tree. Its calls: the header of `adr-numbers/adr-numbers.mjs`.
+
+```bash
+node ../ci-workflows/adr-numbers/adr-numbers.mjs --staged  # the index, as a pre-commit hook does
+node ../ci-workflows/adr-numbers/adr-numbers.mjs           # HEAD's tree, as CI does
+```
+
+Add the caller, a job in a workflow that runs on a push to the base branch:
+
+```yaml
+  adr-numbers:
+    uses: filiptrivan/ci-workflows/.github/workflows/adr-numbers.yml@main
 ```
 
 ## Retired patterns
