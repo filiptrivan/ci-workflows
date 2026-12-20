@@ -34,7 +34,7 @@
 
 import { posix } from "node:path";
 import { MODULE_SUFFIXES } from "./repo.mjs";
-import { IDENTIFIER, SPAN } from "./scan.mjs";
+import { flatCopy, IDENTIFIER, SPAN } from "./scan.mjs";
 
 const NAME_SPAN = new RegExp(`^(${IDENTIFIER})(?:\\(\\))?$`);
 const NAME = new RegExp(IDENTIFIER, "g");
@@ -265,19 +265,25 @@ const FACTS = new WeakMap();
 
 // One code file's declarations, exports, `export * from` specifiers, same-name imports (name to
 // specifier), the names its code and strings use outside its imports, and the names it is a home
-// of for step 4; undefined for a file whose language holds no names.
-function factsOf(owner, path, { languageOf, declaration }) {
+// of for step 4; undefined for a file whose language holds no names. With `keep` false, facts not
+// cached yet are read and not cached: the index of every file's homes keeps none.
+function factsOf(owner, path, { languageOf, declaration }, { keep = true } = {}) {
   if (!FACTS.has(owner)) FACTS.set(owner, new Map());
   const cache = FACTS.get(owner);
-  if (!cache.has(path)) {
-    const language = languageOf(path);
-    const text = language?.names ? owner.read(path) : undefined;
-    cache.set(path, text === undefined ? undefined : parse(language.scan(text), declaration, SCRIPT_FILE.test(path)));
-  }
-  return cache.get(path);
+  if (cache.has(path)) return cache.get(path);
+  const facts = readFacts(owner, path, { languageOf, declaration });
+  if (keep) cache.set(path, facts);
+  return facts;
+}
+
+function readFacts(owner, path, { languageOf, declaration }) {
+  const language = languageOf(path);
+  const text = language?.names ? owner.read(path) : undefined;
+  return text === undefined ? undefined : parse(language.scan(text), declaration, SCRIPT_FILE.test(path));
 }
 
 function parse({ code, withStrings }, declaration, script) {
+  let uses;
   const declares = new Set();
   for (const match of code.matchAll(declaration)) declares.add(match[1] ?? match[2]);
   const exports = new Set();
@@ -304,7 +310,7 @@ function parse({ code, withStrings }, declaration, script) {
   for (const match of code.matchAll(EXPORT_DECLARATION)) exports.add(match[1]);
   const homes = script ? new Set([...exports].filter((name) => declares.has(name))) : declares;
   if (script) for (const match of code.matchAll(TOP_LEVEL)) homes.add(match[1]);
-  return { declares, exports, starFrom, imports, uses: new Set(outside.match(NAME) ?? []), homes };
+  return { declares, exports, starFrom, imports, get uses() { return (uses ??= new Set(outside.match(NAME) ?? [])); }, homes };
 }
 
 // The tracked file a relative or workspace-package specifier lands on, the way a bundler tries it;
@@ -326,10 +332,10 @@ function declarersOf(owner, context) {
   if (!DECLARERS.has(owner)) {
     const declarers = new Map();
     for (const file of owner.scanned) {
-      for (const name of factsOf(owner, file, context)?.homes ?? []) {
+      for (const name of factsOf(owner, file, context, { keep: false })?.homes ?? []) {
         const list = declarers.get(name);
         if (list) list.push(file);
-        else declarers.set(name, [file]);
+        else declarers.set(flatCopy(name), [file]);
       }
     }
     DECLARERS.set(owner, declarers);
