@@ -10,7 +10,8 @@
 // - The rules: each ci-workflows folder `<name>/` whose `<name>.mjs` gives `breaksOn(tree)`, its
 //   breaks on one tree (ratchet.mjs `breaksOf`), and whose reusable workflow `.github/workflows/<name>.yml` a repo calls.
 //   A repo is counted for a rule at a commit only when a workflow of that commit names the rule's
-//   workflow, so no list says which repo runs which rule. A measured rule (a test budget) adds its count from the stored readings once it moves onto the module. Known merges has
+//   workflow, so no list says which repo runs which rule. A measured rule (a test budget) adds its
+//   count from the stored readings once it moves onto the module. Known merges has
 //   no count: a merge before its check came is no break, and its check refuses each later one, so a
 //   Base branch holds none.
 // - The gate's times: each checks run of the Merge queue in the store (readings.mjs `gatesIn`).

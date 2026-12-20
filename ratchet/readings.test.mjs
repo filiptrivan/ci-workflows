@@ -23,7 +23,7 @@ const scratch = (t) => {
 const store = (dir, repo, commit, reading) => {
   const path = readingPath(dir, repo, commit);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ repo, commit, measuredAt: "2026-12-11T10:00:00Z", source: "the Merge queue", tests: {}, files: {}, lanes: {}, scores: {}, ...reading }));
+  writeFileSync(path, JSON.stringify({ repo, commit, measuredAt: "2026-12-11T10:00:00Z", source: "the Merge queue", tests: {}, files: {}, lanes: {}, ...reading }));
 };
 
 /** A test's budget rule: a test over 5 s now that was under half of it in the reading. */
