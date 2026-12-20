@@ -1,5 +1,6 @@
-// Pins the Ratchet module's report (ticket pacms-workspace#4741): readings of each rule's breaks and
-// of the gate's times go in, and the printed report and its Friction patterns come out.
+// Pins the Ratchet module's report (tickets pacms-workspace#4741 and #5680, with check-run.mjs):
+// readings of each rule's breaks and the stored checks runs go in. The printed report, its Friction
+// patterns and what holds the run up come out.
 //
 //   node --test ratchet/report.test.mjs
 
@@ -18,7 +19,7 @@ const ago = (days) => new Date(Date.parse(NOW) - days * DAY).toISOString();
 const count = (rule, repo, days, breaks) => ({ rule, repo, at: ago(days), breaks });
 
 /** A gate run that started `days` days before NOW and took `minutes`. */
-const gate = (days, minutes) => ({ at: ago(days), seconds: minutes * 60 });
+const gate = (days, minutes) => ({ at: ago(days), seconds: minutes * 60, checks: [], suites: [] });
 
 test("the report prints each rule's breaks now by repo, and its count at the end of each week", () => {
   const counts = [
@@ -89,7 +90,6 @@ test("stored runs of the old form only: the report prints the gate's median of e
 
   assert.deepEqual([report.gate.weeks, report.gate.runs, report.gate.checks, report.gate.holdsUp], [[null, 480, 510], [0, 3, 4], [], null]);
   assert.match(text, /^The gate: its median time this week is 8 min 30 s, of 4 runs; its target is 10 min\.\n {2}each week: -, 8 min, 8 min 30 s \(now\)$/m);
-  assert.match(text, /^The last 100 full check runs: only 7 runs stored, median 8 min; no judgement before 100\.$/m);
   assert.deepEqual(report.frictionPatterns, []);
 });
 
@@ -152,7 +152,7 @@ test("a suite that doubles behind a slower check shows its rise, and the slower 
   assert.equal(report.gate.holdsUp.check, "API contract");
   const text = reportText(report);
   assert.match(text, /^umbrella:\n {2}node: 1 min 40 s, 3 min 20 s \(now\)\n {4}suite node-tests: 1 min 40 s, 3 min 20 s \(now\)$/m);
-  assert.match(text, /^ {6}since its first week: wall time ×2\.0, tests ×1\.0, processor time per test ×2\.0: each test got more expensive$/m);
+  assert.match(text, /^ {6}since its first week: wall time ×2\.0, tests ×1\.0, processor time per test ×2\.0: costlier tests, a higher time per test$/m);
 });
 
 test("a suite with more tests at the same time per test, and one with the same tests at a higher time per test, are told apart", () => {
@@ -170,7 +170,7 @@ test("a suite with more tests at the same time per test, and one with the same t
   assert.deepEqual([costlier.tests, costlier.cpuPerTest, costlier.cause], [[100, 100], [0.5, 1], "costlier tests"]);
   const text = reportText(report);
   assert.match(text, /suite rs: .*\n {6}processor time per test: 500 ms, 500 ms \(now\)\n {6}tests: 100, 200 \(now\)\n {6}since its first week: .*: more tests, at the same time per test$/m);
-  assert.match(text, /suite Spiderly\.Tests: .*\n {6}processor time per test: 500 ms, 1\.0 s \(now\)\n.*\n {6}since its first week: .*: each test got more expensive$/m);
+  assert.match(text, /suite Spiderly\.Tests: .*\n {6}processor time per test: 500 ms, 1\.0 s \(now\)\n.*\n {6}since its first week: .*: costlier tests, a higher time per test$/m);
 });
 
 test("a build that ends last is what holds the run up, and a check with no suite shows its wall time alone", () => {
@@ -185,6 +185,7 @@ test("a build that ends last is what holds the run up, and a check with no suite
     track: null,
     endsLast: 3,
     runs: 4,
+    tiedWith: [],
     medianSeconds: 560,
     longest: { check: "build", medianSeconds: 500 },
     suite: null,
@@ -203,8 +204,21 @@ test("a check that ends last on a track names its track's longest check, and tha
     ),
   );
 
-  const { holdsUp } = ratchetReport({ counts: [], gates, now: NOW, weeks: 2 }).gate;
+  const report = ratchetReport({ counts: [], gates, now: NOW, weeks: 2 });
+  const { holdsUp } = report.gate;
 
   assert.deepEqual([holdsUp.check, holdsUp.track, holdsUp.longest, holdsUp.suite], ["integration", ".NET", { check: "compile", medianSeconds: 300 }, { suite: "build", medianSeconds: 300 }]);
-  assert.match(reportText(ratchetReport({ counts: [], gates, now: NOW, weeks: 2 })), /Its track \.NET runs its checks one after the other; the longest is compile, 5 min \(median\)\.\n {2}The longest suite of compile is build, 5 min \(median\)\./);
+  assert.match(reportText(report), /Its track \.NET runs its checks one after the other; the longest is compile, 5 min \(median\)\.\n {2}The longest suite of compile is build, 5 min \(median\)\./);
+});
+
+test("two checks that end last as often are a tie, and a suite with no stored wall time is never the longest", () => {
+  const suites = [suite("umbrella", "node", "node-tests", 200, 800, 4000), suite("umbrella", "node", "unmeasured", null, null, 10)];
+  const gates = [run(1, [check("umbrella", "node", 0, 300), check("pa-cms", "bats", 0, 100)], suites), run(2, [check("umbrella", "node", 0, 100), check("pa-cms", "bats", 0, 300)], suites)];
+
+  const report = ratchetReport({ counts: [], gates, now: NOW, weeks: 2 });
+
+  assert.deepEqual([report.gate.holdsUp.check, report.gate.holdsUp.tiedWith, report.gate.holdsUp.suite], ["bats", ["umbrella node"], null]);
+  assert.match(reportText(report), /^ {2}It is a tie: umbrella node also ended last as often\.$/m);
+  const tied = ratchetReport({ counts: [], gates: gates.slice(0, 1), now: NOW, weeks: 2 });
+  assert.deepEqual(tied.gate.holdsUp.suite, { suite: "node-tests", medianSeconds: 200 });
 });

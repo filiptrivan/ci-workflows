@@ -18,7 +18,7 @@
 // The line of each week's median is a trend to read, and judges nothing.
 // No check fails a run on the gate's time: it is a target here, never a limit.
 
-import { checkWeeks, holdsUp, median, recentGate } from "./check-run.mjs";
+import { byName, checkWeeks, holdsUp, median, recentGate } from "./check-run.mjs";
 import { plural } from "./cli.mjs";
 
 /** The gate's target time, in seconds (ADR 0317 decision 10). */
@@ -39,7 +39,6 @@ const STALL_MS = 2 * WEEK_MS;
  */
 export const countTimes = (now, weeks) => [...new Set([...weekEndsOf(now, weeks), Date.parse(now) - STALL_MS])].sort((a, b) => a - b);
 
-const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * A rule's count at `time` (ms): each repo's newest count at or before it, `{ total, byRepo }`, or
@@ -95,9 +94,8 @@ export function ratchetReport({ counts, gates, now, weeks = 8, targetSeconds = G
     return { rule, now: current.total, byRepo: current.byRepo, weeks: weekEnds.map((time) => countAt(own, time)?.total ?? null), stalled };
   });
 
-  const runs = gates.map((run) => ({ ...run, checks: run.checks ?? [], suites: run.suites ?? [] }));
-  const ofWeek = weekEnds.map((time) => runs.filter(({ at }) => Date.parse(at) > time - WEEK_MS && Date.parse(at) <= time));
-  const recent = recentGate(runs, end, targetSeconds);
+  const ofWeek = weekEnds.map((time) => gates.filter(({ at }) => Date.parse(at) > time - WEEK_MS && Date.parse(at) <= time));
+  const recent = recentGate(gates, end, targetSeconds);
   if (recent.over) {
     frictionPatterns.push({
       pattern: "slow gate",
@@ -112,7 +110,7 @@ export function ratchetReport({ counts, gates, now, weeks = 8, targetSeconds = G
     runs: ofWeek.map((each) => each.length),
     recent,
     checks: checkWeeks(ofWeek),
-    holdsUp: holdsUp(runs, end),
+    holdsUp: holdsUp(gates, end),
   };
   return { now, weeks, rules, gate, frictionPatterns };
 }
@@ -155,12 +153,16 @@ function holdsUpLines(held) {
   const lines = [
     `What holds the run up: ${held.repo} ${held.check} ends last in ${held.endsLast} of ${plural(held.runs, "run")} with checks, ${duration(held.medianSeconds)} after the run's start (median).`,
   ];
+  if (held.tiedWith.length > 0) lines.push(`  It is a tie: ${held.tiedWith.join(", ")} also ended last as often.`);
   if (held.track !== null) {
     lines.push(`  Its track ${held.track} runs its checks one after the other; the longest is ${held.longest.check}, ${duration(held.longest.medianSeconds)} (median).`);
   }
   if (held.suite) lines.push(`  The longest suite of ${held.longest.check} is ${held.suite.suite}, ${duration(held.suite.medianSeconds)} (median).`);
   return lines;
 }
+
+/** Each cause of check-run.mjs `causeOf`, as the text says it. */
+const CAUSE_WORDS = { "costlier tests": "costlier tests, a higher time per test", "more tests": "more tests, at the same time per test" };
 
 /** What a suite's growth since its first known week says (check-run.mjs `checkWeeks`'s `growth` and `cause`). */
 function growthLine({ growth, cause }) {
@@ -170,8 +172,7 @@ function growthLine({ growth, cause }) {
     growth.cpuPerTest !== null && `processor time per test ${times(growth.cpuPerTest)}`,
   ].filter(Boolean);
   if (parts.length === 0) return [];
-  const why = cause === "costlier tests" ? ": each test got more expensive" : cause === "more tests" ? ": more tests, at the same time per test" : "";
-  return [`      since its first week: ${parts.join(", ")}${why}`];
+  return [`      since its first week: ${parts.join(", ")}${cause ? `: ${CAUSE_WORDS[cause]}` : ""}`];
 }
 
 /** The lines of each check's and suite's time of each week, by repo (check-run.mjs `checkWeeks`'s). */

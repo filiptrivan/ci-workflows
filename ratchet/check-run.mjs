@@ -13,10 +13,14 @@
 /** How many of the newest checks runs judge the gate (ADR 0386 decision 5). */
 export const RECENT_RUNS = 100;
 
-/** How much a suite's number of tests or processor time per test must change, first week to last, for the report to name it as why the suite grew. */
-export const GROWTH = 1.25;
+/**
+ * The least ratio, first known week to last, at which the report names why a suite grew. It applies
+ * to the number of tests and to the processor time per test.
+ */
+export const CAUSE_RATIO = 1.25;
 
-const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/** The order of two names. */
+export const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The median of `values`, or null for none. */
 export function median(values) {
@@ -46,59 +50,56 @@ const suiteKey = ({ repo, check, suite }) => `${repo}\0${check}\0${suite}`;
 /** The processor time per test of a stored suite, or null when it gives no processor time or no test. */
 const cpuPerTest = ({ cpuSeconds, tests }) => (typeof cpuSeconds === "number" && tests > 0 ? cpuSeconds / tests : null);
 
-/** The median of each week's values of `field`, from `weeks` (each a list of entries), null for a week with none. */
-const weekMedians = (weeks, field) => weeks.map((entries) => median(entries.map(field).filter((value) => typeof value === "number")));
+/** The median of `values` that are numbers: a stored suite may hold null for a time it did not measure. */
+const medianOfNumbers = (values) => median(values.filter((value) => typeof value === "number"));
 
-/** The first and last value of `values` that are not null, or null when fewer than two are. */
-function ends(values) {
+/** The median of each week's values of `field`, from `weeks` (each a list of entries), null for a week with none. */
+const weekMedians = (weeks, field) => weeks.map((entries) => medianOfNumbers(entries.map(field)));
+
+/** The ratio of the last known value of `values` to the first, or null with fewer than two known. */
+function ratioOf(values) {
   const known = values.filter((value) => value !== null);
-  return known.length < 2 ? null : [known[0], known.at(-1)];
+  return known.length < 2 || known[0] <= 0 ? null : known.at(-1) / known[0];
 }
 
-/** `last / first` of `values`' known ends, or null. */
-const ratioOf = (values) => {
-  const both = ends(values);
-  return both && both[0] > 0 ? both[1] / both[0] : null;
-};
-
 /**
- * Why a suite's wall time changed from its first week to its last, from the ratios of its tests
- * and of its processor time per test: "costlier tests" when the time per test rose by GROWTH or
- * more, else "more tests" when the number of tests did, else null.
+ * Why a suite grew, from its `growth` ratios. A rise of the time per test wins, since it points at
+ * the code or the setup.
  */
 function causeOf({ tests, cpuPerTest }) {
-  if (cpuPerTest !== null && cpuPerTest >= GROWTH) return "costlier tests";
-  if (tests !== null && tests >= GROWTH) return "more tests";
+  if (cpuPerTest !== null && cpuPerTest >= CAUSE_RATIO) return "costlier tests";
+  if (tests !== null && tests >= CAUSE_RATIO) return "more tests";
   return null;
 }
 
+/** The value of `key` in `map`, made by `make` and kept when the map has none. */
+function entryFor(map, key, make) {
+  if (!map.has(key)) map.set(key, make());
+  return map.get(key);
+}
+
 /**
- * Each check of `weekRuns` (the runs of each week, the oldest first), by repo and then by its
- * median time in the newest week that ran it, the longest first: `{ repo, check, weeks, suites }`,
- * `weeks` its median wall seconds of each week (null for a week that did not run it). `suites` each
- * `{ suite, weeks, cpuPerTest, tests, growth, cause }`: each week's median wall seconds, processor
- * seconds per test and number of tests; `growth` the ratio of the last to the first known week of each
- * (`{ seconds, tests, cpuPerTest }`, null where fewer than two weeks are known); `cause` causeOf's.
+ * Each check of `weekRuns` (the runs of each week, the oldest first), sorted by repo, then by its
+ * newest week's median, the longest first. Each is `{ repo, check, weeks, suites }`, `weeks` its
+ * median wall seconds of each week, null for a week that did not run it.
+ *
+ * Each suite is `{ suite, weeks, cpuPerTest, tests, growth, cause }`. The first three give each
+ * week's median wall seconds, processor seconds per test and number of tests. `growth` gives the
+ * ratio of each, `{ seconds, tests, cpuPerTest }` (`ratioOf`), and `cause` is causeOf's.
  */
 export function checkWeeks(weekRuns) {
   const checks = new Map();
   const suites = new Map();
+  const noEntries = () => weekRuns.map(() => []);
+  const checkOf = ({ repo, check }) => entryFor(checks, checkKey({ repo, check }), () => ({ repo, check, entries: noEntries() }));
   weekRuns.forEach((runs, week) => {
     for (const run of runs) {
-      for (const each of run.checks) {
-        if (!checks.has(checkKey(each))) checks.set(checkKey(each), { repo: each.repo, check: each.check, entries: weekRuns.map(() => []) });
-        checks.get(checkKey(each)).entries[week].push(each);
-      }
-      for (const each of run.suites) {
-        if (!suites.has(suiteKey(each))) suites.set(suiteKey(each), { repo: each.repo, check: each.check, suite: each.suite, entries: weekRuns.map(() => []) });
-        suites.get(suiteKey(each)).entries[week].push(each);
-      }
+      for (const each of run.checks) checkOf(each).entries[week].push(each);
+      for (const each of run.suites) entryFor(suites, suiteKey(each), () => ({ ...each, entries: noEntries() })).entries[week].push(each);
     }
   });
   // A suite whose check the run did not store still shows, under its check's name.
-  for (const each of suites.values()) {
-    if (!checks.has(checkKey(each))) checks.set(checkKey(each), { repo: each.repo, check: each.check, entries: weekRuns.map(() => []) });
-  }
+  for (const each of suites.values()) checkOf(each);
   const newest = (weeks) => weeks.findLast((value) => value !== null) ?? -1;
   return [...checks.values()]
     .map(({ repo, check, entries }) => {
@@ -121,16 +122,19 @@ export function checkWeeks(weekRuns) {
 const endOf = ({ startedAt, seconds }) => Date.parse(startedAt) + seconds * 1000;
 
 /** The key of `pairs` (`[key, value]`) with the largest value, the first by key on a tie, or null. */
-const largest = (pairs) => pairs.sort(([ka, a], [kb, b]) => b - a || byName(ka, kb))[0]?.[0] ?? null;
+const largest = (pairs) => [...pairs].sort(([ka, a], [kb, b]) => b - a || byName(ka, kb))[0]?.[0] ?? null;
 
 /**
- * What holds the run up, over the newest RECENT_RUNS runs started by `end` (ms) that hold checks:
- * the check that most often ends last, `{ repo, check, track, endsLast, runs, medianSeconds, longest,
- * suite }`, or null with no such run. `endsLast` is how many of the `runs` it ended last, and
- * `medianSeconds` the median time from the run's start to the check's end in those runs. `longest` is
- * the check the report names, `{ check, medianSeconds }`: on a track, the longest check of that track
- * by its median time, since the checks of a track run one after the other; else the check itself.
- * `suite` is the longest suite of `longest`, `{ suite, medianSeconds }`, or null when it has none.
+ * What holds the run up: the check that most often ends last. It reads the newest RECENT_RUNS runs
+ * that hold checks and started by `end` (ms). It gives null when there is no such run, else
+ * `{ repo, check, track, endsLast, runs, tiedWith, medianSeconds, longest, suite }`:
+ *
+ * - `endsLast`: in how many of the `runs` the check ended last. `tiedWith`: each other check, as
+ *   "<repo> <check>", that ended last as often.
+ * - `medianSeconds`: the median time from the run's start to the check's end, in those runs.
+ * - `longest`: the check the report names, `{ check, medianSeconds }`. On a track, it is the
+ *   track's longest check by its median time, since a track runs its checks one after the other.
+ * - `suite`: the longest suite of `longest`, `{ suite, medianSeconds }`, or null.
  */
 export function holdsUp(runs, end) {
   const timed = runsTo(runs, end)
@@ -140,15 +144,14 @@ export function holdsUp(runs, end) {
   const lasts = new Map();
   for (const run of timed) {
     const last = run.checks.reduce((latest, each) => (endOf(each) > endOf(latest) ? each : latest));
-    const key = checkKey(last);
-    if (!lasts.has(key)) lasts.set(key, { repo: last.repo, check: last.check, track: last.track ?? null, waits: [] });
-    lasts.get(key).waits.push((endOf(last) - Date.parse(run.at)) / 1000);
+    entryFor(lasts, checkKey(last), () => ({ repo: last.repo, check: last.check, track: last.track ?? null, waits: [] })).waits.push((endOf(last) - Date.parse(run.at)) / 1000);
   }
   const top = lasts.get(largest([...lasts.entries()].map(([key, { waits }]) => [key, waits.length])));
+  const tiedWith = [...lasts.values()].filter((each) => each !== top && each.waits.length === top.waits.length).map(({ repo, check }) => `${repo} ${check}`);
   const timesOf = (list, keyOf, keep) => {
     const times = new Map();
-    for (const run of timed) for (const each of run[list].filter(keep)) times.set(keyOf(each), [...(times.get(keyOf(each)) ?? []), each.seconds]);
-    return [...times.entries()].map(([key, seconds]) => [key, median(seconds)]);
+    for (const run of timed) for (const each of run[list].filter(keep)) entryFor(times, keyOf(each), () => []).push(each.seconds);
+    return [...times.entries()].map(([key, seconds]) => [key, medianOfNumbers(seconds)]).filter(([, seconds]) => seconds !== null);
   };
   const onTrack = timesOf("checks", ({ check }) => check, (each) => each.repo === top.repo && (top.track === null ? each.check === top.check : each.track === top.track));
   const longestCheck = largest(onTrack) ?? top.check;
@@ -160,6 +163,7 @@ export function holdsUp(runs, end) {
     track: top.track,
     endsLast: top.waits.length,
     runs: timed.length,
+    tiedWith,
     medianSeconds: median(top.waits),
     longest: { check: longestCheck, medianSeconds: new Map(onTrack).get(longestCheck) ?? null },
     suite: longestSuite === null ? null : { suite: longestSuite, medianSeconds: new Map(ownSuites).get(longestSuite) },
