@@ -5,9 +5,8 @@
 //   node adr-numbers.mjs --staged   a pre-commit hook's call: the index
 //   node adr-numbers.mjs            CI's call: HEAD's tree
 //
-// It judges the whole tree, not a change: a base branch without a shared number stays without one.
-// Exits 1 printing each shared number and its files, 0 otherwise, 2 when it cannot run (git fails,
-// or an argument is unknown).
+// It judges the whole tree, not a change. It exits 1 and prints each shared number and its files.
+// It exits 0 when no number is shared. It exits 2 when git fails or an argument is unknown.
 
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -27,21 +26,28 @@ export function sharedNumbers(paths) {
     const number = ADR.exec(path)?.[1];
     if (number) byNumber.set(number, [...(byNumber.get(number) ?? []), path]);
   }
-  return new Map([...byNumber].filter(([, group]) => group.length > 1).sort(([a], [b]) => a.localeCompare(b)).map(([number, group]) => [number, group.sort()]));
+  const shared = [...byNumber].filter(([, group]) => group.length > 1).sort(([a], [b]) => a.localeCompare(b));
+  return new Map(shared.map(([number, group]) => [number, group.toSorted()]));
 }
 
 function pathsOf(args) {
-  const command = args.length === 1 && args[0] === "--staged" ? ["ls-files", "-z"] : args.length === 0 ? ["ls-tree", "-r", "-z", "--name-only", "HEAD"] : null;
+  // Paths from the repo's top, from any folder: `--full-name` and `--full-tree` with a `:(top)` path.
+  const calls = new Map([
+    ["--staged", ["ls-files", "-z", "--full-name"]],
+    [undefined, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"]],
+  ]);
+  const command = args.length <= 1 ? calls.get(args[0]) : undefined;
   if (!command) {
     console.error(`adr numbers: unknown arguments: ${args.join(" ")}; give --staged or nothing`);
     process.exit(2);
   }
-  const { status, stdout, stderr } = spawnSync("git", ["-c", "core.quotePath=false", ...command, "--", "docs/adr/"], { encoding: "utf8", maxBuffer: 1 << 26 });
+  const { status, stdout, stderr } = spawnSync("git", ["-c", "core.quotePath=false", ...command, "--", ":(top)docs/adr/"], { encoding: "utf8", maxBuffer: 1 << 26 });
   if (status !== 0) {
     console.error(`adr numbers: git ${command.join(" ")} failed: ${stderr.trim()}`);
     process.exit(2);
   }
-  return stdout.split("\0").filter(Boolean);
+  // A Set, since the index lists a conflicted path once for each of its stages.
+  return [...new Set(stdout.split("\0").filter(Boolean))];
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

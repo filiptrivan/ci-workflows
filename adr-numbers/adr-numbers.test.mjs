@@ -37,11 +37,11 @@ function run(dir, ...args) {
   return { status, output: stdout + stderr };
 }
 
-/** The hook's call on the index of `dir`, then, once it is committed, CI's call on HEAD's tree. */
-function bothCalls(dir) {
-  const staged = run(dir, "--staged");
+/** The hook's call on the index of `dir`, then, once it is committed, CI's call on HEAD's tree, each run from its folder `from`. */
+function bothCalls(dir, from = ".") {
+  const staged = run(join(dir, from), "--staged");
   git(dir, "commit", "-q", "--no-verify", "-m", "a commit");
-  return [staged, run(dir)];
+  return [staged, run(join(dir, from))];
 }
 
 test("a tree with two 0007 ADRs fails, naming the number and both paths", (t) => {
@@ -49,6 +49,14 @@ test("a tree with two 0007 ADRs fails, naming the number and both paths", (t) =>
   for (const { status, output } of bothCalls(repo(t, files))) {
     assert.equal(status, 1);
     assert.equal(output, `adr numbers: 0007 is the number of 2 ADRs: docs/adr/0007-three.md, docs/adr/0007-two.md\n\n${SHARED_NUMBER}\n`);
+  }
+});
+
+test("a call from a subfolder judges the whole repo's docs/adr, as one from its top does", (t) => {
+  const files = { "docs/adr/0007-two.md": "b\n", "docs/adr/0007-three.md": "c\n", "src/a.mjs": "a\n" };
+  for (const { status, output } of bothCalls(repo(t, files), "src")) {
+    assert.equal(status, 1);
+    assert.match(output, /^adr numbers: 0007 is the number of 2 ADRs: docs\/adr\/0007-three\.md, docs\/adr\/0007-two\.md$/m);
   }
 });
 
