@@ -10,10 +10,11 @@
 export const MOMENTS = ["commit", "hand-over", "push"];
 
 // Whether a check runs at a moment, by the manifest's `fast` and `handOver`. Every commit runs only
-// the fast checks, a person's and a factory session's alike, a merge commit included (umbrella ADR
-// 0385 decision 7). A slow check at a commit refused a merge commit that needs a fix in a later
-// commit, since the Merge replay check lets the merge change only its conflicted lines
-// (pacms-workspace#5586). A hand-over runs the checks marked `handOver`. A push runs every check.
+// the fast checks: a person's commit, a factory session's commit and a merge commit (umbrella ADR
+// 0385 decision 7). The Merge replay check lets a merge change only its conflicted lines. So a
+// slow check at a commit refused a merge that needs its fix in a later commit (pacms-workspace#5586).
+// A hand-over runs the checks marked `handOver`. A push runs every check.
+// The pre-push hooks of pa-cms and pa-storefront are not a moment: they run the fast checks too.
 const RUNS = {
   commit: ({ fast }) => fast === true,
   "hand-over": ({ handOver }) => handOver === true,
