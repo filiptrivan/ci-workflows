@@ -1,23 +1,21 @@
 // Which of a repo's Pre-push checks a moment runs. It reads the repo's check manifest
 // (`.pre-push-checks.json`; its format: umbrella scripts/deploy-watch/pre-push-check-manifest.mjs)
-// and the paths the moment changes. The hooks, the close step and the push all ask it, so they
+// and the paths the moment changes. The hooks, the Merge command and the push all ask it, so they
 // cannot disagree (spec pacms-workspace#1685, ticket pacms-workspace#1692). It lives here, since
 // each repo's hooks already reach this clone beside the umbrella. A hook that finds no clone runs
-// every check its paths reach: the safe side.
+// the fast checks its paths reach, as a commit does.
 
-// The moments: a factory session's commit (PACMS_COMMIT_MOMENT=factory, which a Push subagent's
-// commit sets too), any other session's commit, a ticket's close, the Merge command's hand-over
-// (umbrella ADR 0385 decision 3; ticket pacms-workspace#5584), and a push.
-export const MOMENTS = ["factory-commit", "commit", "close", "hand-over", "push"];
+// The moments: a commit, a merge commit included, the Merge command's hand-over (umbrella ADR 0385
+// decision 3; ticket pacms-workspace#5584), and a push.
+export const MOMENTS = ["commit", "hand-over", "push"];
 
-// Whether a check runs at a moment, by the manifest's `fast`, `hook` and `handOver`. A factory
-// commit runs only the fast checks. Any other commit runs the fast checks and the `hook` checks, as
-// pre-commit always did. A close runs the slow `hook` checks, since the landing push reads their
-// markers. A hand-over runs the checks marked `handOver`. A push runs every check.
+// Whether a check runs at a moment, by the manifest's `fast` and `handOver`. Every commit runs only
+// the fast checks, a person's and a factory session's alike, a merge commit included (umbrella ADR
+// 0385 decision 7). A slow check at a commit refused a merge commit that needs a fix in a later
+// commit, since the Merge replay check lets the merge change only its conflicted lines
+// (pacms-workspace#5586). A hand-over runs the checks marked `handOver`. A push runs every check.
 const RUNS = {
-  "factory-commit": ({ fast }) => fast === true,
-  commit: ({ fast, hook }) => fast === true || hook === true,
-  close: ({ fast, hook }) => fast !== true && hook === true,
+  commit: ({ fast }) => fast === true,
   "hand-over": ({ handOver }) => handOver === true,
   push: () => true,
 };
@@ -27,8 +25,8 @@ function mustBeMoment(moment) {
 }
 
 /**
- * The command `check` runs at `moment`: the one its `commands` names for the moment (`commit` for
- * either commit, `close`, `hand-over`, `push`), else its `command`, the same at every moment. A row
+ * The command `check` runs at `moment`: the one its `commands` names for the moment (`commit`,
+ * `hand-over`, `push`), else its `command`, the same at every moment. A row
  * marked `handOver` with no hand-over command runs its push command, else its `command`, there; a
  * row not marked runs at no hand-over. A hand-over command may stand beside a `command`: it is the
  * hand-over's alone. It is null when the check does not run then. Throws on an unknown moment.
@@ -36,7 +34,7 @@ function mustBeMoment(moment) {
 export function commandAt(check, moment) {
   mustBeMoment(moment);
   if (moment === "hand-over") return check.handOver === true ? (check.commands?.["hand-over"] ?? check.commands?.push ?? check.command ?? null) : null;
-  return check.commands?.[moment.endsWith("commit") ? "commit" : moment] ?? check.command ?? null;
+  return check.commands?.[moment] ?? check.command ?? null;
 }
 
 const isPattern = (value) => {
