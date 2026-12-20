@@ -53,13 +53,18 @@ export const WALK_LIMIT = 5000;
 
 const short = (commit) => commit.slice(0, 12);
 
-/** The reading in `path`, or null when there is none. A file that is no reading throws. */
+/**
+ * The reading in `path`, or null when there is none. A file that is no reading throws. A path this
+ * user may not read throws CannotRun: the Factory box's copy is the Factory user's, and another user
+ * (the Merge queue's) reads its own store through RATCHET_READINGS_DIR (pacms-workspace#5692).
+ */
 function readingAt(path) {
   let text;
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
+    if (error.code === "EACCES") throw new CannotRun(`the store holding ${path} cannot be read: ${error.message}`);
     throw error;
   }
   const reading = JSON.parse(text);
