@@ -49,12 +49,6 @@
       "ci": ["no new plans tests"]
     },
     {
-      "name": "mutation score tests",
-      "fast": false,
-      "handOver": true,
-      "command": "node --test mutation-score/*.test.mjs"
-    },
-    {
       "name": "own changes tests",
       "fast": false,
       "handOver": true,

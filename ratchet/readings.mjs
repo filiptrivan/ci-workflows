@@ -11,8 +11,7 @@
 //     tests:  { "<test id>": seconds },   a node test's id is `<file> > <full name>`, a .NET test's its
 //                                         fully qualified name
 //     files:  { "<test file>": seconds }, where the run gave a time for each file only
-//     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
-//     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
+//     lanes:  { "<lane>": seconds } }    each lane's wall time, of a green lane only
 //
 // The store also holds the gate's time: one file for each checks run of a Merge group, landed or not,
 // `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds }` (`gatesIn`; ticket
