@@ -3,68 +3,86 @@
     {
       "name": "pointer check tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test pointer-check/*.test.mjs",
       "ci": ["pointer check tests"]
     },
     {
       "name": "workflow policy tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test workflow-policy/*.test.mjs",
       "ci": ["workflow policy tests"]
     },
     {
       "name": "check moments tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test check-moments/*.test.mjs",
       "ci": ["check moments tests"]
     },
     {
       "name": "consumer types tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test consumer-types/*.test.mjs",
       "ci": ["consumer types tests"]
     },
     {
       "name": "ratchet tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test ratchet/*.test.mjs"
     },
     {
       "name": "size cap tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test size-cap/*.test.mjs",
       "ci": ["size cap tests"]
     },
     {
       "name": "no new plans tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test no-new-plans/*.test.mjs",
       "ci": ["no new plans tests"]
     },
     {
       "name": "mutation score tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test mutation-score/*.test.mjs"
     },
     {
       "name": "own changes tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test own-changes/*.test.mjs",
       "ci": ["own changes tests"]
     },
     {
       "name": "no task lists tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test no-task-lists/*.test.mjs"
     },
     {
       "name": "failing items tests",
       "fast": false,
+      "handOver": true,
       "command": "node --test failing-items/*.test.mjs"
+    },
+    {
+      "name": "changed tests tests",
+      "fast": false,
+      "handOver": true,
+      "command": "node --test changed-tests/*.test.mjs"
     },
     {
       "name": "size cap",
       "fast": true,
+      "handOver": true,
       "command": "node size-cap/size-cap.mjs --base origin/main",
       "ci": ["size-cap / size cap"]
     }
