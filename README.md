@@ -341,10 +341,12 @@ Add the caller, a job in a workflow that runs on pull request and by hand:
 ## Ratchet report
 
 Prints each rule of the **Ratchet module** with its breaks now, by repo, and its count at the end of
-each week, and the gate's median time of each week against its 10 minutes (umbrella ADR 0317). A rule
-whose breaks did not fall for two weeks, and a gate over 10 minutes for two weeks, are Friction
-patterns for the Improvement session. No check fails a run on the gate's time. What it reads, and
-its options: the header of `ratchet/report-cli.mjs`.
+each week, and the gate's median time of each week against its 10 minutes (umbrella ADR 0317). It
+also shows each check's and suite's wall time of each week, a suite's processor time per test, and
+what holds the run up: the check that most often ends last (umbrella ADR 0386). A rule whose breaks
+did not fall for two weeks is a Friction pattern for the Improvement session, and so is a gate whose
+last 100 full check runs have a median over 10 minutes. No check fails a run on the gate's time. What
+it reads, and its options: the header of `ratchet/report-cli.mjs`.
 
 ```bash
 node ci-workflows/ratchet/report-cli.mjs          # from the umbrella: each repo's origin/HEAD, over 8 weeks

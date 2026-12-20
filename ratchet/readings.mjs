@@ -14,8 +14,9 @@
 //     lanes:  { "<lane>": seconds } }    each lane's wall time, of a green lane only
 //
 // The store also holds the gate's time: one file for each checks run of a Merge group, landed or not,
-// `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds }` (`gatesIn`; ticket
-// pacms-workspace#4741). The queue runs one group at a time, so its start names it.
+// `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds, checks, suites }` (`gatesIn`; tickets
+// pacms-workspace#4741 and #5679). The queue runs one group at a time, so its start names it. A file
+// of the old form holds no `checks` and no `suites`.
 //
 // A measured rule reads the reading of the change's merge-base, or the newest one of its ancestors
 // (`baseReading`), and `judgeReading` judges the change's run against it.
@@ -72,8 +73,9 @@ function readingAt(path) {
 }
 
 /**
- * Each checks run of the Merge queue that `store` holds, `{ at, seconds }`, `at` its start. A store
- * with no gate's times holds none; a file that is no JSON throws CannotRun.
+ * Each checks run of the Merge queue that `store` holds, `{ at, seconds, checks, suites }`, `at` its
+ * start, `checks` and `suites` as stored (check-run.mjs's header), empty for a file of the old form.
+ * A store with no gate's times holds none; a file that is no JSON throws CannotRun.
  */
 export function gatesIn(store) {
   const folder = join(store, GATES_FOLDER);
@@ -83,8 +85,8 @@ export function gatesIn(store) {
     .map((name) => {
       const path = join(folder, name);
       try {
-        const { startedAt, seconds } = JSON.parse(readFileSync(path, "utf8"));
-        return { at: startedAt, seconds };
+        const { startedAt, seconds, checks, suites } = JSON.parse(readFileSync(path, "utf8"));
+        return { at: startedAt, seconds, checks: checks ?? [], suites: suites ?? [] };
       } catch (error) {
         throw new CannotRun(`${path} is no gate time: ${error.message}`);
       }

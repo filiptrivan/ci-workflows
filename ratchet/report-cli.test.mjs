@@ -110,18 +110,20 @@ test("with no --repo, the report counts the umbrella and each clone in its top f
   assert.deepEqual(optionsOf([], { umbrella }).repos, umbrellaRepos(umbrella));
 });
 
-test("the gate's runs are each file of the store's gates folder, and a store with none holds no run", (t) => {
+test("the gate's runs are each file of the store's gates folder, its checks and suites too, and a file of the old form gives none", (t) => {
   const store = scratch(t);
+  const check = { repo: "umbrella", check: "node", startedAt: "2026-12-11T09:51:00.000Z", seconds: 245, track: "pre-push hook" };
+  const suite = { repo: "umbrella", check: "node", suite: "node-tests", seconds: 245, cpuSeconds: 1916, tests: 7811 };
   write(store, {
-    [`${GATES_FOLDER}/2026-12-11T09:50:00.000Z.json`]: JSON.stringify({ startedAt: "2026-12-11T09:50:00.000Z", seconds: 540 }),
+    [`${GATES_FOLDER}/2026-12-11T09:50:00.000Z.json`]: JSON.stringify({ startedAt: "2026-12-11T09:50:00.000Z", seconds: 540, checks: [check], suites: [suite] }),
     [`${GATES_FOLDER}/2026-12-11T11:00:00.000Z.json`]: JSON.stringify({ startedAt: "2026-12-11T11:00:00.000Z", seconds: 700 }),
   });
 
   assert.deepEqual(
     gatesIn(store).sort((a, b) => a.seconds - b.seconds),
     [
-      { at: "2026-12-11T09:50:00.000Z", seconds: 540 },
-      { at: "2026-12-11T11:00:00.000Z", seconds: 700 },
+      { at: "2026-12-11T09:50:00.000Z", seconds: 540, checks: [check], suites: [suite] },
+      { at: "2026-12-11T11:00:00.000Z", seconds: 700, checks: [], suites: [] },
     ],
   );
   assert.deepEqual(gatesIn(join(store, "none")), []);

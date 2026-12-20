@@ -14,7 +14,8 @@
 //   count from the stored readings once it moves onto the module. Known merges has
 //   no count: a merge before its check came is no break, and its check refuses each later one, so a
 //   Base branch holds none.
-// - The gate's times: each checks run of the Merge queue in the store (readings.mjs `gatesIn`).
+// - The gate's times: each checks run of the Merge queue in the store, with its checks and suites
+//   (readings.mjs `gatesIn`).
 // - `--repo`: each repo to count, by its name and the path of its clone. With none, the umbrella
 //   above this ci-workflows clone, as `umbrella`, and each clone in its top folder, by its folder.
 // - `--json`: the report as report.mjs `ratchetReport` gives it, for the Improvement session, in
