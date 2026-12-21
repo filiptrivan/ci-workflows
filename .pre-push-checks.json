@@ -49,10 +49,11 @@
       "ci": ["no new plans tests"]
     },
     {
-      "name": "mutation score tests",
+      "name": "adr numbers tests",
       "fast": false,
       "handOver": true,
-      "command": "node --test mutation-score/*.test.mjs"
+      "command": "node --test adr-numbers/*.test.mjs",
+      "ci": ["adr numbers tests"]
     },
     {
       "name": "own changes tests",

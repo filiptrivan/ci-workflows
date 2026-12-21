@@ -40,8 +40,8 @@ export const breaksOf = (rules, reading, where) =>
  *   opens each line. `fix` gives the rule's fix text for a break. `onBase` gives what the merge-base
  *   holds at the break's id, in words ("19,000 bytes", "no such file"). `tightens` is true for a new
  *   break that the change's own tightening of the rule brings. `admits` gives the reason the rule
- *   admits a new break for, in words, or null: a fall of a Mutation score with a valid
- *   `Ratchet-back:` trailer (mutation-score/mutation-score.mjs).
+ *   admits a new break for, in words, or null: a new use of a record-only rule
+ *   (retired-patterns/retired-patterns.mjs).
  * - `bases`: the breaks of each merge-base, each a Map from id to value.
  * - `change`: the breaks of the change, a Map from id to value.
  *

@@ -6,12 +6,13 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { baseReading, judgeReading, readingPath, storedReading } from "./readings.mjs";
+import { CannotRun } from "./trees.mjs";
 
 const scratch = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ratchet-readings-"));
@@ -22,7 +23,7 @@ const scratch = (t) => {
 const store = (dir, repo, commit, reading) => {
   const path = readingPath(dir, repo, commit);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ repo, commit, measuredAt: "2026-12-11T10:00:00Z", source: "the Merge queue", tests: {}, files: {}, lanes: {}, scores: {}, ...reading }));
+  writeFileSync(path, JSON.stringify({ repo, commit, measuredAt: "2026-12-11T10:00:00Z", source: "the Merge queue", tests: {}, files: {}, lanes: {}, ...reading }));
 };
 
 /** A test's budget rule: a test over 5 s now that was under half of it in the reading. */
@@ -102,6 +103,24 @@ test("a measured rule refuses only the run's new breaks, and each line names the
   assert.deepEqual(judged.refused.map(({ id }) => id), ["a.test.mjs > fast"]);
   assert.match(judged.lines[0], /^Test budget: read the umbrella reading of f{12} \(the merge-base\)/);
   assert.equal(judged.lines[1], `Test budget: a.test.mjs > fast is 7 s; on the merge-base: 0.1 s in the reading of ${"f".repeat(12)}.\n\nMake a.test.mjs > fast fast.\n`);
+});
+
+// pacms-workspace#5692: a user who may not enter the Factory box's copy (the Merge queue's own) got EACCES, and the push's run stopped.
+test("a store this user may not read cannot run, and names the store and why", { skip: process.getuid?.() === 0 && "root reads every folder" }, (t) => {
+  const dir = scratch(t);
+  store(dir, "umbrella", "f".repeat(40), {});
+  chmodSync(dir, 0o000);
+  let thrown;
+  try {
+    storedReading(dir, "umbrella", ["f".repeat(40)]);
+  } catch (error) {
+    thrown = error;
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+
+  assert.ok(thrown instanceof CannotRun, String(thrown));
+  assert.ok(thrown.message.includes(dir) && thrown.message.includes("EACCES"), thrown.message);
 });
 
 test("judgeReading judges the measured kind only", () => {

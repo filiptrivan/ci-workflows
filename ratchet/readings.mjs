@@ -11,12 +11,12 @@
 //     tests:  { "<test id>": seconds },   a node test's id is `<file> > <full name>`, a .NET test's its
 //                                         fully qualified name
 //     files:  { "<test file>": seconds }, where the run gave a time for each file only
-//     lanes:  { "<lane>": seconds },      each lane's wall time, of a green lane only
-//     scores: { "<area>": { score, killedOnlyScore } } }   each area's Mutation score
+//     lanes:  { "<lane>": seconds } }    each lane's wall time, of a green lane only
 //
 // The store also holds the gate's time: one file for each checks run of a Merge group, landed or not,
-// `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds }` (`gatesIn`; ticket
-// pacms-workspace#4741). The queue runs one group at a time, so its start names it.
+// `<store>/GATES_FOLDER/<startedAt>.json`, `{ startedAt, seconds, checks, suites }` (`gatesIn`; tickets
+// pacms-workspace#4741 and #5679). The queue runs one group at a time, so its start names it. A file
+// of the old form holds no `checks` and no `suites`.
 //
 // A measured rule reads the reading of the change's merge-base, or the newest one of its ancestors
 // (`baseReading`), and `judgeReading` judges the change's run against it.
@@ -28,8 +28,15 @@ import { join } from "node:path";
 import { judge } from "./ratchet.mjs";
 import { CannotRun } from "./trees.mjs";
 
-/** The store on the Factory box, in the Merge queue's own folder; RATCHET_READINGS_DIR names another. */
-export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? "/var/lib/merge-queue/readings";
+/**
+ * The Factory box's copy of the store, which each tick of its Trigger alarm brings up to date from
+ * the Merge queue over the network: the queue may run on another server (the umbrella's
+ * scripts/merge-queue/kept-copy.mjs KEPT_READINGS_DIR; its ADR 0387 decision 4).
+ */
+export const KEPT_READINGS_DIR = "/home/factory/.local/state/agent-box/merge-queue/readings";
+
+/** The store a measured rule reads: RATCHET_READINGS_DIR, which the queue's own checks set to its store, else the Factory box's copy. */
+export const READINGS_DIR = process.env.RATCHET_READINGS_DIR ?? KEPT_READINGS_DIR;
 
 /** The folder of the gate's times in a store. */
 export const GATES_FOLDER = "gates";
@@ -46,13 +53,18 @@ export const WALK_LIMIT = 5000;
 
 const short = (commit) => commit.slice(0, 12);
 
-/** The reading in `path`, or null when there is none. A file that is no reading throws. */
+/**
+ * The reading in `path`, or null when there is none. A file that is no reading throws. A path this
+ * user may not read throws CannotRun: the Factory box's copy is the Factory user's, and another user
+ * (the Merge queue's) reads its own store through RATCHET_READINGS_DIR (pacms-workspace#5692).
+ */
 function readingAt(path) {
   let text;
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
+    if (error.code === "EACCES") throw new CannotRun(`the store holding ${path} cannot be read: ${error.message}`);
     throw error;
   }
   const reading = JSON.parse(text);
@@ -61,8 +73,9 @@ function readingAt(path) {
 }
 
 /**
- * Each checks run of the Merge queue that `store` holds, `{ at, seconds }`, `at` its start. A store
- * with no gate's times holds none; a file that is no JSON throws CannotRun.
+ * Each checks run of the Merge queue that `store` holds, `{ at, seconds, checks, suites }`, `at` its
+ * start, `checks` and `suites` as stored (check-run.mjs's header), empty for a file of the old form.
+ * A store with no gate's times holds none; a file that is no JSON throws CannotRun.
  */
 export function gatesIn(store) {
   const folder = join(store, GATES_FOLDER);
@@ -72,8 +85,8 @@ export function gatesIn(store) {
     .map((name) => {
       const path = join(folder, name);
       try {
-        const { startedAt, seconds } = JSON.parse(readFileSync(path, "utf8"));
-        return { at: startedAt, seconds };
+        const { startedAt, seconds, checks, suites } = JSON.parse(readFileSync(path, "utf8"));
+        return { at: startedAt, seconds, checks: checks ?? [], suites: suites ?? [] };
       } catch (error) {
         throw new CannotRun(`${path} is no gate time: ${error.message}`);
       }
