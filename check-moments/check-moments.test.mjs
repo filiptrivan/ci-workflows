@@ -16,7 +16,7 @@ const MANIFEST = {
     { name: "pointer check", commands: { commit: "pointers --staged" }, fast: true },
     { name: "probe", command: "probe", reaches: ["^Backend/[^/]+$"], fast: true },
     { name: "build", command: "build --release", reaches: ["^Backend/"], fast: false, writes: ["^Backend/openapi/.*\\.json$"] },
-    { name: "tests", command: "test_all", fast: false },
+    { name: "tests", command: "test_all", changeTests: "test_changed", fast: false },
     { name: "lint", commands: { commit: "lint --staged", push: "lint" }, fast: true },
   ],
 };
@@ -25,12 +25,14 @@ const BACKEND = ["Backend/Business/Order.cs"];
 const BACKEND_ROOT = ["Backend/Directory.Build.props"];
 const DOCS = ["docs/readme.md"];
 
-test("each place runs the checks the table names, each with its command for that place, in the manifest's order; close and nightly run what the queue runs", () => {
+test("each place runs the checks the table names, each with its command for that place, in the manifest's order; nightly runs what the queue runs", () => {
   const rows = [
     ["commit", DOCS, ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
     ["commit", BACKEND, ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
     ["commit", BACKEND_ROOT, ["size cap: size --staged", "pointer check: pointers --staged", "probe: probe", "lint: lint --staged"]],
     ["commit", ["Frontend/a.ts", ...BACKEND], ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
+    ["close", DOCS, ["size cap: size --base origin/main", "tests: test_changed", "lint: lint"]],
+    ["close", BACKEND_ROOT, ["size cap: size --base origin/main", "probe: probe", "tests: test_changed", "lint: lint"]],
     ["queue", DOCS, ["size cap: size --base origin/main", "tests: test_all", "lint: lint"]],
     ["queue", BACKEND, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "build: build --release", "tests: test_all", "lint: lint"]],
     ["queue", BACKEND_ROOT, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "probe: probe", "build: build --release", "tests: test_all", "lint: lint"]],
@@ -39,7 +41,7 @@ test("each place runs the checks the table names, each with its command for that
     const got = checksAt(MANIFEST, place, paths).map(({ name, command }) => `${name}: ${command}`);
     assert.deepEqual(got, expected, `${place} on ${paths.join(" ")}`);
   }
-  for (const place of ["close", "nightly"]) assert.deepEqual(checksAt(MANIFEST, place, BACKEND), checksAt(MANIFEST, "queue", BACKEND), place);
+  assert.deepEqual(checksAt(MANIFEST, "nightly", BACKEND), checksAt(MANIFEST, "queue", BACKEND));
 });
 
 test("a check keeps its other fields, and one with no `fast` is slow, so no commit runs it", () => {
@@ -66,7 +68,8 @@ test("commandAt gives a check's one command at every place it runs at, or its ba
   assert.equal(commandAt({ commands: { commit: "c" }, fast: true }, "close"), null);
   assert.deepEqual(placesOf({ commands: { commit: "c", push: "p" }, fast: true }), ["commit", "close", "queue", "nightly"]);
   assert.deepEqual(placesOf({ commands: { commit: "c" }, fast: true }), ["commit"]);
-  assert.deepEqual(placesOf({ command: "x" }), ["close", "queue", "nightly"]);
+  assert.deepEqual(placesOf({ command: "x" }), ["queue", "nightly"], "a slow check waits for the queue");
+  assert.deepEqual(placesOf({ command: "x", changeTests: "t" }), ["close", "queue", "nightly"]);
   assert.throws(() => commandAt({ command: "x" }, "lunch"), /no place lunch; the places are commit, close, queue, nightly/);
   assert.throws(() => checksAt(MANIFEST, "lunch", DOCS), /no place lunch/);
   // `push` names a bash of a check's `commands`, never a place (umbrella ADR 0334 decision 1).

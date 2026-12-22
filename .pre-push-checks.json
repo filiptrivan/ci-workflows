@@ -3,57 +3,68 @@
     {
       "name": "pointer check tests",
       "fast": false,
-      "command": "node --test pointer-check/*.test.mjs"
+      "command": "node --test pointer-check/*.test.mjs",
+      "changeTests": "node --test pointer-check/*.test.mjs"
     },
     {
       "name": "workflow policy tests",
       "fast": false,
-      "command": "node --test workflow-policy/*.test.mjs"
+      "command": "node --test workflow-policy/*.test.mjs",
+      "changeTests": "node --test workflow-policy/*.test.mjs"
     },
     {
       "name": "check moments tests",
       "fast": false,
-      "command": "node --test check-moments/*.test.mjs"
+      "command": "node --test check-moments/*.test.mjs",
+      "changeTests": "node --test check-moments/*.test.mjs"
     },
     {
       "name": "consumer types tests",
       "fast": false,
-      "command": "node --test consumer-types/*.test.mjs"
+      "command": "node --test consumer-types/*.test.mjs",
+      "changeTests": "node --test consumer-types/*.test.mjs"
     },
     {
       "name": "ratchet tests",
       "fast": false,
-      "command": "node --test ratchet/*.test.mjs"
+      "command": "node --test ratchet/*.test.mjs",
+      "changeTests": "node --test ratchet/*.test.mjs"
     },
     {
       "name": "size cap tests",
       "fast": false,
-      "command": "node --test size-cap/*.test.mjs"
+      "command": "node --test size-cap/*.test.mjs",
+      "changeTests": "node --test size-cap/*.test.mjs"
     },
     {
       "name": "no new plans tests",
       "fast": false,
-      "command": "node --test no-new-plans/*.test.mjs"
+      "command": "node --test no-new-plans/*.test.mjs",
+      "changeTests": "node --test no-new-plans/*.test.mjs"
     },
     {
       "name": "adr numbers tests",
       "fast": false,
-      "command": "node --test adr-numbers/*.test.mjs"
+      "command": "node --test adr-numbers/*.test.mjs",
+      "changeTests": "node --test adr-numbers/*.test.mjs"
     },
     {
       "name": "own changes tests",
       "fast": false,
-      "command": "node --test own-changes/*.test.mjs"
+      "command": "node --test own-changes/*.test.mjs",
+      "changeTests": "node --test own-changes/*.test.mjs"
     },
     {
       "name": "no task lists tests",
       "fast": false,
-      "command": "node --test no-task-lists/*.test.mjs"
+      "command": "node --test no-task-lists/*.test.mjs",
+      "changeTests": "node --test no-task-lists/*.test.mjs"
     },
     {
       "name": "failing items tests",
       "fast": false,
-      "command": "node --test failing-items/*.test.mjs"
+      "command": "node --test failing-items/*.test.mjs",
+      "changeTests": "node --test failing-items/*.test.mjs"
     },
     {
       "name": "size cap",
