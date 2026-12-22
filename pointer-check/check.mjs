@@ -34,34 +34,53 @@ function checkRepo(repo, only) {
     const lines = prose(repo, file);
     if (lines.length === 0) continue;
     fileCount++;
-    const resident = notesIn && RESIDENT.test(file);
-    let previous = "";
-    for (const [index, { line, text, kind }] of lines.entries()) {
-      const next = lines[index + 1]?.line === line + 1 ? lines[index + 1].text : "";
-      if (resident) for (const note of notesIn(text, next)) failures.push({ file, line, ...note });
-      const found = pointersIn(text, { repo, file, kind, previous, next });
-      previous = text;
-      for (const pointer of found) {
-        const targets = pointer.resolve();
-        if (targets === undefined) continue;
-        pointerCount++;
-        if (targets === 1) continue;
-        failures.push({
-          file,
-          line,
-          column: pointer.column,
-          ignorable: targets === 0 ? pointer.located?.() : undefined,
-          reportOnly: pointer.reportOnly,
-          message:
-            pointer.refusal ??
-            `${pointer.heading ? pointer.display : `\`${pointer.display}\``} ${targets === 0 ? "resolves to nothing" : `resolves to ${targets} targets`}`,
-        });
+    if (notesIn && RESIDENT.test(file)) {
+      for (const [index, { line, text }] of lines.entries()) {
+        for (const note of notesIn(text, nextOf(lines, index))) failures.push({ file, line, ...note });
       }
+    }
+    for (const { line, pointer, targets } of resolvedPointers(repo, file, lines)) {
+      if (targets === undefined) continue;
+      pointerCount++;
+      if (targets === 1) continue;
+      failures.push({
+        file,
+        line,
+        column: pointer.column,
+        ignorable: targets === 0 ? pointer.located?.() : undefined,
+        reportOnly: pointer.reportOnly,
+        message: failureMessage(pointer, targets),
+      });
     }
   }
   dropIgnored(failures);
   failures.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
   return { failures, pointerCount, fileCount, historyLint: Boolean(repo.config.historyLint) };
+}
+
+// The prose line after entry `index` of `lines`, or "" when the next entry is not the next line.
+const nextOf = (lines, index) => (lines[index + 1]?.line === lines[index].line + 1 ? lines[index + 1].text : "");
+
+// Each pointer of `lines`, the prose lines of the file `file` of `repo` (scan.mjs `prose` or
+// `proseOf`), with what its resolve() gives: `{ line, pointer, targets }`, in line order. `targets`
+// is the count of targets, or undefined when the pointer cannot be checked here. Every caller reads
+// the pointers of a text through this function, so each applies the same rules.
+export function resolvedPointers(repo, file, lines) {
+  const resolved = [];
+  let previous = "";
+  for (const [index, { line, text, kind }] of lines.entries()) {
+    for (const pointer of pointersIn(text, { repo, file, kind, previous, next: nextOf(lines, index) })) {
+      resolved.push({ line, pointer, targets: pointer.resolve() });
+    }
+    previous = text;
+  }
+  return resolved;
+}
+
+// The message of a pointer that resolves to `targets`, a count other than 1.
+export function failureMessage(pointer, targets) {
+  const shown = pointer.heading ? pointer.display : `\`${pointer.display}\``;
+  return pointer.refusal ?? `${shown} ${targets === 0 ? "resolves to nothing" : `resolves to ${targets} targets`}`;
 }
 
 // A path the repo's ignore rules match names a file that is untracked on purpose (a local secrets

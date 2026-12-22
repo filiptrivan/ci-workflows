@@ -54,7 +54,7 @@ function words(text) {
 export class Repo {
   // `siblingTrees`, by sibling name, the tree each named sibling is read at, and `cloneTrees`, by a
   // clone's real path, the tree each sibling whose path lands on that clone is read at
-  // (sibling-tree.mjs). `at`, in tree mode only (Repo.at): `{ tree, siblingRefs }`.
+  // (sibling-tree.mjs). `at`, in tree mode only (Repo.at): `{ tree, siblingRefs, timeout }`.
   constructor(root, siblingsBeside = root, { siblingTrees = new Map(), cloneTrees = new Map() } = {}, at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
@@ -63,6 +63,7 @@ export class Repo {
     // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
+    this.timeout = at?.timeout;
     this.config = Repo.parseConfig(this.source.config());
     const { files, links } = this.source.list();
     const linked = linkedFiles(files, links);
@@ -96,9 +97,10 @@ export class Repo {
   // The repo at commit or ref `ref` of the clone at `clone`, read with no checkout. `siblings`, by
   // sibling name, `{ clone, ref }`: the clone and the commit or ref each sibling is read at. A
   // sibling it does not name is absent. A commit a clone does not hold throws a MissingRefError.
-  // `label`: see the Tree constructor (tree.mjs).
-  static at(clone, ref, { siblings = new Map(), label } = {}) {
-    return new Repo(clone, clone, {}, { tree: new Tree(clone, ref, label), siblingRefs: siblings });
+  // `label`: see the Tree constructor (tree.mjs). `timeout`: each git call's time limit in ms, for
+  // this repo and its siblings (tree.mjs `Tree`).
+  static at(clone, ref, { siblings = new Map(), label, timeout } = {}) {
+    return new Repo(clone, clone, {}, { tree: new Tree(clone, ref, { label, timeout }), siblingRefs: siblings, timeout });
   }
 
   static parseConfig(text) {
@@ -145,7 +147,7 @@ export class Repo {
     if (this.siblingRefs) {
       if (!this.siblings.has(name)) {
         const given = this.siblingRefs.get(name);
-        this.siblings.set(name, given ? Repo.at(given.clone, given.ref) : null);
+        this.siblings.set(name, given ? Repo.at(given.clone, given.ref, { timeout: this.timeout }) : null);
       }
       return this.siblings.get(name);
     }

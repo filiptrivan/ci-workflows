@@ -15,8 +15,8 @@ import { SiblingTreeError } from "./sibling-tree.mjs";
 export const CONFIG = ".pointer-check.jsonc";
 const SYMLINK = "120000";
 const BATCH_SIZE = 500;
-// A request waits at most this long for its answer; a slower one is a git that hangs.
-const WAIT_MS = 120_000;
+// Each git call's time limit when the caller gives none; a slower one is a git that hangs.
+const TIMEOUT_MS = 120_000;
 
 // A ref that the clone does not hold.
 export class MissingRefError extends SiblingTreeError {}
@@ -25,10 +25,13 @@ export class Tree {
   // `ref`: a commit, a ref such as `origin/main`, or a tree. A ref the clone lacks throws a
   // MissingRefError. `label`, if given, opens the message of each error the Tree throws. So an
   // error at a later file read still names its source (`--sibling-tree pa-cms=<tree>`).
-  constructor(clone, ref, label = undefined) {
+  // `timeout`: each git call's time limit in ms. A call past it throws, its error's code "ETIMEDOUT".
+  constructor(clone, ref, { label, timeout = TIMEOUT_MS } = {}) {
     this.clone = clone;
     this.label = label;
-    const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8" });
+    this.timeout = timeout;
+    const found = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], { cwd: clone, encoding: "utf8", timeout });
+    if (found.error) throw this.gitError(found.error);
     if (found.status !== 0) throw new MissingRefError(this.labelled(`${clone} holds no commit or tree ${ref}`));
     this.oid = found.stdout.trim();
     // By path, `{ oid, size }`: each file, and each symlink, whose blob is its target.
@@ -100,10 +103,17 @@ export class Tree {
   // The output of git command `args` in the clone. A git that fails throws a SiblingTreeError.
   git(args, options = {}) {
     try {
-      return execFileSync("git", args, { cwd: this.clone, maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], ...options });
+      return execFileSync("git", args, { cwd: this.clone, maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], timeout: this.timeout, ...options });
     } catch (error) {
-      throw new SiblingTreeError(this.labelled(`git could not read ${this.clone}: ${error.stderr?.toString().trim() || error.message}`));
+      throw this.gitError(error);
     }
+  }
+
+  // The SiblingTreeError of a git that failed with `error`. It keeps the error's code, so a git
+  // past its time limit is still "ETIMEDOUT".
+  gitError(error) {
+    const message = this.labelled(`git could not read ${this.clone}: ${error.stderr?.toString().trim() || error.message}`);
+    return Object.assign(new SiblingTreeError(message), { code: error.code });
   }
 
   labelled(message) {
@@ -124,8 +134,11 @@ export class Tree {
     }
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage({ oids });
-    if (Atomics.wait(this.signal, 0, 0, WAIT_MS) === "timed-out") {
-      throw new SiblingTreeError(this.labelled(`git cat-file gave no answer in ${WAIT_MS / 1000} s in ${this.clone}`));
+    if (Atomics.wait(this.signal, 0, 0, this.timeout) === "timed-out") {
+      // A late answer would be out of step with the next request, so the process stops.
+      this.close();
+      const message = this.labelled(`git cat-file gave no answer in ${this.timeout / 1000} s in ${this.clone}`);
+      throw Object.assign(new SiblingTreeError(message), { code: "ETIMEDOUT" });
     }
     const message = receiveMessageOnPort(this.port)?.message;
     if (!message || message.error) {
