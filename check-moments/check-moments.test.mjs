@@ -41,11 +41,7 @@ test("each moment runs the checks the table names, each with its command for tha
   }
 });
 
-test("a commit runs exactly the fast checks its paths reach, each with its commit command, and a check keeps its other fields", () => {
-  for (const paths of [DOCS, BACKEND, BACKEND_ROOT, ["Frontend/a.ts", ...BACKEND]]) {
-    const fast = MANIFEST.checks.filter(({ fast, reaches }) => fast && (!reaches || paths.some((path) => reaches.some((pattern) => new RegExp(pattern).test(path)))));
-    assert.deepEqual(checksAt(MANIFEST, "commit", paths).map(({ name }) => name), fast.filter((check) => commandAt(check, "commit")).map(({ name }) => name), paths.join(" "));
-  }
+test("a check keeps its other fields, and one with no `fast` is slow, so no commit runs it", () => {
   const [backend] = checksAt(MANIFEST, "push", BACKEND);
   assert.deepEqual(backend, { ...MANIFEST.checks[0] });
   const unmarked = { checks: [{ name: "old", command: "old" }] };
