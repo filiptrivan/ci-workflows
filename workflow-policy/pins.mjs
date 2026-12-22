@@ -3,7 +3,7 @@
 // names a version, and every setup-node step reads its Node from a `.nvmrc`, read as `workflows.mjs`
 // reads a workflow. Why the rule: `pins.test.mjs`'s header.
 // Another repo's step runs it over its own workflows, their pending `.afk/workflows/` patches
-// applied, and fails on any problem:
+// applied, and fails on any problem. It prints each problem, then each one's Failing item:
 //
 //   node pins.mjs [--root <dir>]     <dir> defaults to the current directory
 
@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { failingItemLine } from "../failing-items/readers.mjs";
 import { effectiveWorkflows, indentOf, jobsOf } from "./workflows.mjs";
 
 /**
@@ -139,7 +140,7 @@ const keyLine = (step, key) => step.find((line) => new RegExp(`^\\s*(-\\s+)?(["'
 const valueOf = (line) => line.code.replace(/^[^:]*:\s*/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
 
 /**
- * How a step sets up a Node other than the one a `.nvmrc` names, naming the line, or null for a step
+ * How a step sets up a Node other than the one a `.nvmrc` names, `{ what, line }`, or null for a step
  * that runs no setup-node or reads a `.nvmrc`: a `node-version`, which setup-node takes over a
  * `node-version-file` ("If both the `node-version` and the `node-version-file` inputs are provided
  * then the `node-version` input is used", its docs/advanced-usage.md on `main`, read 2026-11-05),
@@ -151,40 +152,49 @@ function setupNodeProblem(step) {
   // `i`: GitHub's owner and repository names ignore case.
   if (!uses || !/^actions\/setup-node@/i.test(valueOf(uses))) return null;
   const version = keyLine(step, "node-version");
-  if (version) return `writes its Node version in setup-node (line ${version.number})`;
+  if (version) return { what: "writes its Node version in setup-node", line: version.number };
   const file = keyLine(step, "node-version-file");
   if (file && /(^|\/)\.nvmrc$/.test(valueOf(file))) return null;
-  return `runs setup-node with no .nvmrc to read (line ${(file ?? uses).number})`;
+  return { what: "runs setup-node with no .nvmrc to read", line: (file ?? uses).number };
 }
 
 /** How a problem with `spec`, read on line `number`, is mended. */
 const nameOne = (spec, number) => `with no version (line ${number}); name one, ${spec.replace(/@latest$/, "")}@<version>`;
 
 /**
- * What breaks the pin rule in `workflows` (`{ name, text }` each), one line per problem naming the
- * workflow, the job and the line: a job that names `ubuntu-latest` outside a comment and its steps,
- * its matrix included, each package a job fetches from npm at run time with no version, and each
- * setup-node step that reads its Node from no `.nvmrc`.
+ * What breaks the pin rule in `workflows` (`{ name, text }` each), one finding per problem: `text`, a
+ * line naming the workflow, the job and the line, and `item`, its Failing item (`failingItemLine`).
+ * The item is of the workflow's file, and its name is the job and the rule, so a second job that
+ * breaks a rule is a new item. Found: a job that names `ubuntu-latest` outside a comment and its
+ * steps, its matrix included, each package a job fetches from npm at run time with no version, and
+ * each setup-node step that reads its Node from no `.nvmrc`.
  */
-export function pinProblems(workflows) {
-  const problems = [];
+export function pinFindings(workflows) {
+  const findings = [];
   for (const { name, text } of workflows) {
     for (const job of jobsOf(text)) {
       const where = `${name}: job \`${job.id}\``;
+      const found = (rule, line, problem) => {
+        const message = `${where} ${problem}`;
+        findings.push({ text: message, item: { kind: "file", file: `.github/workflows/${name}`, name: `${job.id}: ${rule}`, line, message } });
+      };
       const latest = outsideSteps(job).find((line) => /\bubuntu-latest\b/.test(line.code));
-      if (latest) problems.push(`${where} runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
+      if (latest) found("ubuntu-latest", latest.number, `runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
       for (const { number, code } of commandLines(job)) {
-        for (const spec of globalInstalls(code).filter(unversioned)) problems.push(`${where} installs ${spec} globally ${nameOne(spec, number)}`);
-        for (const spec of npxFetches(code).filter(unversioned)) problems.push(`${where} runs ${spec} through npx -y ${nameOne(spec, number)}`);
+        for (const spec of globalInstalls(code).filter(unversioned)) found(`npm ${spec} with no version`, number, `installs ${spec} globally ${nameOne(spec, number)}`);
+        for (const spec of npxFetches(code).filter(unversioned)) found(`npx ${spec} with no version`, number, `runs ${spec} through npx -y ${nameOne(spec, number)}`);
       }
       for (const step of stepsOf(job)) {
         const problem = setupNodeProblem(step);
-        if (problem) problems.push(`${where} ${problem}; read the Node from .nvmrc, node-version-file: .nvmrc`);
+        if (problem) found("Node not from .nvmrc", problem.line, `${problem.what} (line ${problem.line}); read the Node from .nvmrc, node-version-file: .nvmrc`);
       }
     }
   }
-  return problems;
+  return findings;
 }
+
+/** What breaks the pin rule in `workflows`, one line per problem (`pinFindings`' `text`). */
+export const pinProblems = (workflows) => pinFindings(workflows).map(({ text }) => text);
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -210,13 +220,15 @@ function main(argv) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
     return 1;
   }
-  const problems = pinProblems(workflows);
-  for (const problem of problems) console.log(problem);
+  const problems = pinFindings(workflows);
+  for (const { text } of problems) console.log(text);
   console.log(
     problems.length
       ? `pins: ${plural(problems.length, "problem")}`
       : `pins: no job runs on ubuntu-latest, fetches an npm package with no version or sets up Node from anything but .nvmrc (${plural(workflows.length, "workflow")})`,
   );
+  // Last, so a person reads the problems first; the Merge queue reads only these lines.
+  for (const { item } of problems) console.log(failingItemLine(item));
   return problems.length ? 1 : 0;
 }
 
