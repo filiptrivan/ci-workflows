@@ -65,3 +65,23 @@ export function jobsOf(text) {
   }
   return jobs;
 }
+
+/**
+ * A job's own keys (`jobsOf`), each `{ key, value, lines }`: `value` is the key's line after its
+ * colon, continued on the deeper lines below it; `lines` holds those deeper lines, each trimmed.
+ */
+export function keysOf(job) {
+  const body = job.lines.filter((line) => line.code.trim());
+  const indent = body.length ? indentOf(body[0].code) : 0;
+  const keys = [];
+  for (const line of body) {
+    const key = indentOf(line.code) === indent && /^\s*([\w-]+):(.*)$/.exec(line.code);
+    if (key) keys.push({ key: key[1], value: key[2].trim(), lines: [] });
+    else if (keys.length) {
+      const last = keys.at(-1);
+      last.lines.push(line.code.trim());
+      last.value = `${last.value} ${line.code.trim()}`.trim();
+    }
+  }
+  return keys;
+}
