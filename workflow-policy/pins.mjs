@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { failingItemLine } from "../failing-items/readers.mjs";
 import { effectiveWorkflows, indentOf, jobsOf } from "./workflows.mjs";
 
 /**
@@ -161,30 +162,45 @@ function setupNodeProblem(step) {
 const nameOne = (spec, number) => `with no version (line ${number}); name one, ${spec.replace(/@latest$/, "")}@<version>`;
 
 /**
- * What breaks the pin rule in `workflows` (`{ name, text }` each), one line per problem naming the
- * workflow, the job and the line: a job that names `ubuntu-latest` outside a comment and its steps,
- * its matrix included, each package a job fetches from npm at run time with no version, and each
- * setup-node step that reads its Node from no `.nvmrc`.
+ * What breaks the pin rule in `workflows` (`{ name, text }` each), one finding per problem: `{
+ * workflow, job, line, rule, text }`, `rule` short and stable, `text` the line that names the
+ * workflow, the job and the line and says how to mend it. A problem is a job that names
+ * `ubuntu-latest` outside a comment and its steps, its matrix included, each package a job fetches
+ * from npm at run time with no version, and each setup-node step that reads its Node from no `.nvmrc`.
  */
-export function pinProblems(workflows) {
-  const problems = [];
+export function pinFindings(workflows) {
+  const findings = [];
   for (const { name, text } of workflows) {
     for (const job of jobsOf(text)) {
       const where = `${name}: job \`${job.id}\``;
+      const found = (line, rule, problem) => findings.push({ workflow: name, job: job.id, line, rule, text: `${where} ${problem}` });
       const latest = outsideSteps(job).find((line) => /\bubuntu-latest\b/.test(line.code));
-      if (latest) problems.push(`${where} runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
+      if (latest) found(latest.number, "runs on ubuntu-latest", `runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
       for (const { number, code } of commandLines(job)) {
-        for (const spec of globalInstalls(code).filter(unversioned)) problems.push(`${where} installs ${spec} globally ${nameOne(spec, number)}`);
-        for (const spec of npxFetches(code).filter(unversioned)) problems.push(`${where} runs ${spec} through npx -y ${nameOne(spec, number)}`);
+        for (const spec of globalInstalls(code).filter(unversioned)) found(number, `installs ${spec} globally with no version`, `installs ${spec} globally ${nameOne(spec, number)}`);
+        for (const spec of npxFetches(code).filter(unversioned)) found(number, `runs ${spec} through npx -y with no version`, `runs ${spec} through npx -y ${nameOne(spec, number)}`);
       }
       for (const step of stepsOf(job)) {
         const problem = setupNodeProblem(step);
-        if (problem) problems.push(`${where} ${problem}; read the Node from .nvmrc, node-version-file: .nvmrc`);
+        if (problem) found(step[0]?.number, "sets up Node from no .nvmrc", `${problem}; read the Node from .nvmrc, node-version-file: .nvmrc`);
       }
     }
   }
-  return problems;
+  return findings;
 }
+
+/** pinFindings' problems as lines, each naming the workflow, the job and the line. */
+export const pinProblems = (workflows) => pinFindings(workflows).map(({ text }) => text);
+
+/**
+ * The Failing item of `finding` (the PACMS umbrella's scripts/check-plan/failing-items.mjs form):
+ * the workflow file it refuses, and its rule and job as its name, so a second job that breaks a rule
+ * is an item of its own. The line counts in no identity.
+ */
+export const findingItem = ({ workflow, job, line, rule }) => ({ kind: "file", file: `.github/workflows/${workflow}`, name: `pins: job ${job} ${rule}`, ...(Number.isInteger(line) && line > 0 && { line }) });
+
+/** The Failing item of a run that checked nothing: the check's own name, which each repo's Pre-push checks file gives it. */
+export const NOTHING_CHECKED_ITEM = { kind: "check", name: "workflow policy" };
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -204,14 +220,16 @@ function main(argv) {
     workflows = existsSync(dir) ? effectiveWorkflows(root) : [];
   } catch (error) {
     console.log(`pins: the workflows under ${dir} could not be read: ${error.message}`);
+    console.log(failingItemLine(NOTHING_CHECKED_ITEM));
     return 1;
   }
   if (workflows.length === 0) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
+    console.log(failingItemLine(NOTHING_CHECKED_ITEM));
     return 1;
   }
-  const problems = pinProblems(workflows);
-  for (const problem of problems) console.log(problem);
+  const problems = pinFindings(workflows);
+  for (const problem of problems) console.log(`${problem.text}\n${failingItemLine(findingItem(problem))}`);
   console.log(
     problems.length
       ? `pins: ${plural(problems.length, "problem")}`

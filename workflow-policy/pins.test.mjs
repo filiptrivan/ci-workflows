@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
 import { pinProblems } from "./pins.mjs";
 import { effectiveWorkflows } from "./workflows.mjs";
 
@@ -263,7 +264,13 @@ test("the command reads a tree's workflows with their pending patch applied, fai
     writeFileSync(join(repo, ".afk/workflows/test.yml.patch"), git("diff", "HEAD", "--", ".github/workflows/test.yml"));
     git("checkout", "--", ".github/workflows/test.yml");
 
-    assert.deepEqual(runPins("--root", repo), { status: 1, output: "test.yml: job `unit` runs on ubuntu-latest (line 7); name a version, ubuntu-24.04\npins: 1 problem\n" });
+    assert.deepEqual(runPins("--root", repo), {
+      status: 1,
+      output:
+        "test.yml: job `unit` runs on ubuntu-latest (line 7); name a version, ubuntu-24.04\n" +
+        `${FAILING_ITEM_PREFIX}{"kind":"file","file":".github/workflows/test.yml","name":"pins: job unit runs on ubuntu-latest","line":7}\n` +
+        "pins: 1 problem\n",
+    });
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -272,7 +279,10 @@ test("the command reads a tree's workflows with their pending patch applied, fai
 test("the command fails a root with no workflow to read, so a wrong --root never passes", () => {
   const empty = mkdtempSync(join(tmpdir(), "pins-"));
   try {
-    assert.deepEqual(runPins("--root", empty), { status: 1, output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n` });
+    assert.deepEqual(runPins("--root", empty), {
+      status: 1,
+      output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n${FAILING_ITEM_PREFIX}{"kind":"check","name":"workflow policy"}\n`,
+    });
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
