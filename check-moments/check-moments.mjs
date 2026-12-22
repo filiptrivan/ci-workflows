@@ -1,38 +1,47 @@
-// Which of a repo's Pre-push checks a moment runs. It reads the repo's check manifest
+// Which of a repo's Pre-push checks a Check place runs. It reads the repo's check manifest
 // (`.pre-push-checks.json`; its format: umbrella scripts/deploy-watch/pre-push-check-manifest.mjs)
-// and the paths the moment changes. The hooks, the Merge command and the push all ask it, so they
-// cannot disagree (spec pacms-workspace#1685, ticket pacms-workspace#1692). It lives here, since
-// each repo's hooks already reach this clone beside the umbrella. A hook that finds no clone runs
-// the fast checks its paths reach, as a commit does.
+// and the paths the place changes. It lives here, since each repo's hooks already reach this clone
+// beside the umbrella, and a lone clone has no umbrella. A hook that finds no clone runs the fast
+// checks its paths reach, as a commit does. The umbrella's Check plan gives the same answer
+// (umbrella scripts/check-plan/places.mjs; umbrella ADR 0334 decision 1), and an umbrella test holds
+// the two equal (scripts/deploy-watch/own-manifest.fixtures.mjs).
 
-// The moments: a commit, a merge commit included, and a push. The Merge command's hand-over runs
-// every check by its push command (umbrella ADR 0397 decision 1).
-export const MOMENTS = ["commit", "push"];
+// The places: a commit, a merge commit included; the Merge command's hand-over at a ticket's close;
+// the Merge queue; and the Tip watch's nightly run. A commit runs each check by its `commit` bash,
+// every other place by its `push` bash (umbrella ADR 0397 decision 1).
+export const PLACES = ["commit", "close", "queue", "nightly"];
 
-// Whether a check runs at a moment, by the manifest's `fast`. Every commit runs only the fast
+// Whether a check runs at a place, by the manifest's `fast`. Every commit runs only the fast
 // checks: a person's commit, a factory session's commit and a merge commit (umbrella ADR 0385
 // decision 7). The Merge replay check lets a merge change only its conflicted lines. So a slow
 // check at a commit refused a merge that needs its fix in a later commit (pacms-workspace#5586).
-// A push runs every check.
-// The pre-push hooks of pa-cms and pa-storefront are not a moment: they run the fast checks too.
+// Every other place runs every check that has a `push` bash. The umbrella's reader refuses a check
+// with none, unless it names a Queue exception (umbrella ADR 0334 decision 2).
+// The pre-push hooks of pa-cms and pa-storefront are not a place: they run the fast checks too.
 const RUNS = {
   commit: ({ fast }) => fast === true,
-  push: () => true,
+  close: () => true,
+  queue: () => true,
+  nightly: () => true,
 };
 
-function mustBeMoment(moment) {
-  if (!MOMENTS.includes(moment)) throw new Error(`no moment ${moment}; the moments are ${MOMENTS.join(", ")}`);
+function mustBePlace(place) {
+  if (!PLACES.includes(place)) throw new Error(`no place ${place}; the places are ${PLACES.join(", ")}`);
 }
 
 /**
- * The command `check` runs at `moment`: the one its `commands` names for the moment (`commit`,
- * `push`), else its `command`, the same at every moment. It is null when the check does not run
- * then. Throws on an unknown moment.
+ * The command `check` runs at `place`, or null when it runs at none there: its `commands` bash for
+ * the place (`commit` at a commit, `push` elsewhere), else its `command`, the same at every place.
+ * A slow check runs at no commit. Throws on an unknown place.
  */
-export function commandAt(check, moment) {
-  mustBeMoment(moment);
-  return check.commands?.[moment] ?? check.command ?? null;
+export function commandAt(check, place) {
+  mustBePlace(place);
+  if (!RUNS[place](check)) return null;
+  return check.commands?.[place === "commit" ? "commit" : "push"] ?? check.command ?? null;
 }
+
+/** The places `check` runs at, in PLACES' order. */
+export const placesOf = (check) => PLACES.filter((place) => commandAt(check, place) !== null);
 
 const isPattern = (value) => {
   try {
@@ -53,16 +62,16 @@ function mustBeRead({ name, writes }) {
 const reached = ({ reaches }, paths) => !reaches || paths.some((path) => reaches.some((pattern) => new RegExp(pattern).test(path)));
 
 /**
- * The checks of `manifest` (`{ checks }`, parsed) that `moment` runs where `paths` changed, in the
- * manifest's order. Each is as written, with `command` set to its command at the moment. A check
- * with no `reaches` is reached by any paths. Throws on an unknown moment, and on a row that
+ * The checks of `manifest` (`{ checks }`, parsed) that `place` runs where `paths` changed, in the
+ * manifest's order. Each is as written, with `command` set to its command at the place. A check
+ * with no `reaches` is reached by any paths. Throws on an unknown place, and on a row that
  * `mustBeRead` refuses.
  */
-export function checksAt(manifest, moment, paths) {
-  mustBeMoment(moment);
+export function checksAt(manifest, place, paths) {
+  mustBePlace(place);
   manifest.checks.forEach(mustBeRead);
   return manifest.checks
-    .filter((check) => RUNS[moment](check) && reached(check, paths))
-    .map((check) => ({ ...check, command: commandAt(check, moment) }))
+    .filter((check) => reached(check, paths))
+    .map((check) => ({ ...check, command: commandAt(check, place) }))
     .filter(({ command }) => command !== null);
 }

@@ -1,11 +1,11 @@
-// Pins which Pre-push checks each moment runs (check-moments.mjs): one table, in memory, over a
+// Pins which Pre-push checks each Check place runs (check-moments.mjs): one table, in memory, over a
 // manifest with fast and slow checks and changed paths that reach some checks and not others.
 //
 //   node --test check-moments/check-moments.test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksAt, commandAt, MOMENTS } from "./check-moments.mjs";
+import { checksAt, commandAt, PLACES, placesOf } from "./check-moments.mjs";
 
 const MANIFEST = {
   checks: [
@@ -25,45 +25,50 @@ const BACKEND = ["Backend/Business/Order.cs"];
 const BACKEND_ROOT = ["Backend/Directory.Build.props"];
 const DOCS = ["docs/readme.md"];
 
-test("each moment runs the checks the table names, each with its command for that moment, in the manifest's order", () => {
+test("each place runs the checks the table names, each with its command for that place, in the manifest's order; close and nightly run what the queue runs", () => {
   const rows = [
     ["commit", DOCS, ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
     ["commit", BACKEND, ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
     ["commit", BACKEND_ROOT, ["size cap: size --staged", "pointer check: pointers --staged", "probe: probe", "lint: lint --staged"]],
     ["commit", ["Frontend/a.ts", ...BACKEND], ["size cap: size --staged", "pointer check: pointers --staged", "lint: lint --staged"]],
-    ["push", DOCS, ["size cap: size --base origin/main", "tests: test_all", "lint: lint"]],
-    ["push", BACKEND, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "build: build --release", "tests: test_all", "lint: lint"]],
-    ["push", BACKEND_ROOT, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "probe: probe", "build: build --release", "tests: test_all", "lint: lint"]],
+    ["queue", DOCS, ["size cap: size --base origin/main", "tests: test_all", "lint: lint"]],
+    ["queue", BACKEND, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "build: build --release", "tests: test_all", "lint: lint"]],
+    ["queue", BACKEND_ROOT, ["backend: lane_backend", "contract: run_contract", "size cap: size --base origin/main", "probe: probe", "build: build --release", "tests: test_all", "lint: lint"]],
   ];
-  for (const [moment, paths, expected] of rows) {
-    const got = checksAt(MANIFEST, moment, paths).map(({ name, command }) => `${name}: ${command}`);
-    assert.deepEqual(got, expected, `${moment} on ${paths.join(" ")}`);
+  for (const [place, paths, expected] of rows) {
+    const got = checksAt(MANIFEST, place, paths).map(({ name, command }) => `${name}: ${command}`);
+    assert.deepEqual(got, expected, `${place} on ${paths.join(" ")}`);
   }
+  for (const place of ["close", "nightly"]) assert.deepEqual(checksAt(MANIFEST, place, BACKEND), checksAt(MANIFEST, "queue", BACKEND), place);
 });
 
 test("a check keeps its other fields, and one with no `fast` is slow, so no commit runs it", () => {
-  const [backend] = checksAt(MANIFEST, "push", BACKEND);
+  const [backend] = checksAt(MANIFEST, "queue", BACKEND);
   assert.deepEqual(backend, { ...MANIFEST.checks[0] });
   const unmarked = { checks: [{ name: "old", command: "old" }] };
   assert.deepEqual(checksAt(unmarked, "commit", DOCS), [], "a check with no `fast` is slow, and no commit runs it");
-  assert.deepEqual(checksAt(unmarked, "push", DOCS).map(({ name }) => name), ["old"]);
+  assert.deepEqual(checksAt(unmarked, "queue", DOCS).map(({ name }) => name), ["old"]);
 });
 
-test("a row's writes is read, and kept with the row; writes that are no list of regular expressions refuse the manifest at every moment", () => {
-  const build = checksAt(MANIFEST, "push", BACKEND).find(({ name }) => name === "build");
+test("a row's writes is read, and kept with the row; writes that are no list of regular expressions refuse the manifest at every place", () => {
+  const build = checksAt(MANIFEST, "queue", BACKEND).find(({ name }) => name === "build");
   assert.deepEqual(build.writes, ["^Backend/openapi/.*\\.json$"]);
   for (const writes of ["^Backend/openapi/", [], ["^Backend/["], [7]]) {
     const manifest = { checks: [{ name: "build", command: "build", writes }] };
-    for (const moment of MOMENTS) assert.throws(() => checksAt(manifest, moment, BACKEND), /check build's writes\b/, `${JSON.stringify(writes)} at ${moment}`);
+    for (const place of PLACES) assert.throws(() => checksAt(manifest, place, BACKEND), /check build's writes\b/, `${JSON.stringify(writes)} at ${place}`);
   }
 });
 
-test("commandAt gives a check's one command at every moment, or the command it names for that moment, else null, and an unknown moment throws", () => {
-  assert.equal(commandAt({ command: "x" }, "push"), "x");
-  assert.equal(commandAt({ commands: { commit: "c" } }, "commit"), "c");
-  assert.equal(commandAt({ commands: { commit: "c" } }, "push"), null);
-  assert.throws(() => commandAt({ command: "x" }, "lunch"), /no moment lunch; the moments are commit, push/);
-  assert.throws(() => checksAt(MANIFEST, "lunch", DOCS), /no moment lunch/);
-  for (const gone of ["factory-commit", "close", "hand-over"]) assert.throws(() => commandAt({ command: "x" }, gone), new RegExp(`no moment ${gone}`));
-  assert.deepEqual(MOMENTS, ["commit", "push"]);
+test("commandAt gives a check's one command at every place it runs at, or its bash for the place, else null; placesOf names those places; an unknown place throws", () => {
+  assert.equal(commandAt({ command: "x" }, "queue"), "x");
+  assert.equal(commandAt({ command: "x" }, "commit"), null, "a slow check runs at no commit");
+  assert.equal(commandAt({ commands: { commit: "c" }, fast: true }, "commit"), "c");
+  assert.equal(commandAt({ commands: { commit: "c" }, fast: true }, "close"), null);
+  assert.deepEqual(placesOf({ commands: { commit: "c", push: "p" }, fast: true }), ["commit", "close", "queue", "nightly"]);
+  assert.deepEqual(placesOf({ commands: { commit: "c" }, fast: true }), ["commit"]);
+  assert.deepEqual(placesOf({ command: "x" }), ["close", "queue", "nightly"]);
+  assert.throws(() => commandAt({ command: "x" }, "lunch"), /no place lunch; the places are commit, close, queue, nightly/);
+  assert.throws(() => checksAt(MANIFEST, "lunch", DOCS), /no place lunch/);
+  // `push` names a bash of a check's `commands`, never a place (umbrella ADR 0334 decision 1).
+  for (const gone of ["factory-commit", "push", "hand-over"]) assert.throws(() => commandAt({ command: "x" }, gone), new RegExp(`no place ${gone}`));
 });
