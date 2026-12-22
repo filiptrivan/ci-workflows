@@ -272,7 +272,7 @@ test("the command reads a tree's workflows with their pending patch applied, fai
   }
 });
 
-test("each problem is a Failing item of its workflow file, named by its job and rule, so a second job that breaks a rule is a new item", () => {
+test("each problem is a Failing item of its workflow file, named by its job and rule", () => {
   const text = `${GLOBAL_INSTALL}  unit:
     runs-on: ubuntu-latest
     steps:

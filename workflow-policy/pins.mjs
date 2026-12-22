@@ -193,7 +193,7 @@ export function pinFindings(workflows) {
   return findings;
 }
 
-/** What breaks the pin rule in `workflows`, one line per problem (`pinFindings`' `text`). */
+/** What breaks the pin rule in `workflows`, one line per problem (`pinFindings`' `text`). The umbrella's scripts/workflows/pins.cross.test.mjs reads it. */
 export const pinProblems = (workflows) => pinFindings(workflows).map(({ text }) => text);
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -220,16 +220,16 @@ function main(argv) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
     return 1;
   }
-  const problems = pinFindings(workflows);
-  for (const { text } of problems) console.log(text);
+  const findings = pinFindings(workflows);
+  for (const { text } of findings) console.log(text);
   console.log(
-    problems.length
-      ? `pins: ${plural(problems.length, "problem")}`
+    findings.length
+      ? `pins: ${plural(findings.length, "problem")}`
       : `pins: no job runs on ubuntu-latest, fetches an npm package with no version or sets up Node from anything but .nvmrc (${plural(workflows.length, "workflow")})`,
   );
   // Last, so a person reads the problems first; the Merge queue reads only these lines.
-  for (const { item } of problems) console.log(failingItemLine(item));
-  return problems.length ? 1 : 0;
+  for (const { item } of findings) console.log(failingItemLine(item));
+  return findings.length ? 1 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
