@@ -1,20 +1,7 @@
 // The rule every `ubuntu-slim` job keeps, read as `workflows.mjs` reads a workflow (a comment saying
 // why a job has no Docker never counts). Why the rule: `slim-jobs.test.mjs`'s header.
 
-import { indentOf, jobsOf } from "./workflows.mjs";
-
-/** The job's own keys, each `{ key, value }`, a value continued on the deeper lines below it. */
-function keysOf(job) {
-  const body = job.lines.filter((line) => line.code.trim());
-  const indent = body.length ? indentOf(body[0].code) : 0;
-  const keys = [];
-  for (const line of body) {
-    const key = indentOf(line.code) === indent && /^\s*([\w-]+):(.*)$/.exec(line.code);
-    if (key) keys.push({ key: key[1], value: key[2].trim() });
-    else if (keys.length) keys.at(-1).value = `${keys.at(-1).value} ${line.code.trim()}`.trim();
-  }
-  return keys;
-}
+import { jobsOf, keysOf } from "./workflows.mjs";
 
 const SLIM_TIMEOUT_MINUTES = 15;
 const CAP = `slim terminates a job at ${SLIM_TIMEOUT_MINUTES} minutes, so it sets ${SLIM_TIMEOUT_MINUTES} or less`;

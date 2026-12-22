@@ -258,6 +258,22 @@ test("a glossary pointer resolves on a group heading, in the index's table or as
   assert.deepEqual(check(dir).lines, []);
 });
 
+test("a pointer to a group file lands on its headings and headwords, never on a bold run a definition wraps or a list item opens", () => {
+  const dir = repo({
+    ...GLOSSARY,
+    "glossary/orders.md":
+      "# Orders\n\n## Boards\n\n**Packable order**:\nAn order in full.\n\n**Order board**:\nThe board of each\n" +
+      "**Packable order**, and of each\n**Covered order**.\n\n- **Listed order**: an item.\n",
+    "docs/live.md":
+      'Terms: `glossary/orders.md` → "Packable order", `glossary/orders.md` → "Boards",\n' +
+      '`glossary/orders.md` → "Covered order", `glossary/orders.md` → "Listed order".\n',
+  });
+  assert.deepEqual(check(dir).lines, [
+    'docs/live.md:2: `glossary/orders.md` → "Covered order" resolves to nothing',
+    'docs/live.md:2: `glossary/orders.md` → "Listed order" resolves to nothing',
+  ]);
+});
+
 test("a glossary pointer to a group that holds a term of its own name lands on the group's row, as on its old heading", () => {
   const dir = repo({
     ...GLOSSARY,

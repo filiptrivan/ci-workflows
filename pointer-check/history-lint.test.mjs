@@ -51,6 +51,15 @@ test("the summary counts history notes apart from failing pointers", () => {
   assert.match(check(clean).stdout, /pointer-check: no failing pointers \(0 pointers checked in 1 file\), no history notes\n/);
 });
 
+test("each failure prints a Failing item for a Merge queue: a pointer by its message, a history note as its file under the rule history lint", () => {
+  const dir = repo({ ".pointer-check.jsonc": JSON.stringify(TEAM), "CLAUDE.md": "See `src/gone.ts` (#12).\n" });
+  assert.deepEqual(check(dir).items, [
+    { kind: "pointer", file: "CLAUDE.md", name: "`src/gone.ts` resolves to nothing", line: 1 },
+    { kind: "file", file: "CLAUDE.md", name: "history lint", line: 1, message: `\`#12\` is an issue number: ${HISTORY}` },
+  ]);
+  assert.deepEqual(check(dir, "--report-only").items, [], "a run that fails nothing prints no item");
+});
+
 test("a note wrapped across two lines fails at its first; a full issue address fails whole; a link anchor and a fence pass", () => {
   const dir = repo({
     ".pointer-check.jsonc": JSON.stringify({ historyLint: { teammates: ["Filip", "Đura"] } }),

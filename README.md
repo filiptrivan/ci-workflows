@@ -7,6 +7,10 @@ Shared CI for our projects:
   [Pointer check](#pointer-check);
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
+- the reusable **ADR numbers** (`.github/workflows/adr-numbers.yml`): [ADR numbers](#adr-numbers).
+- the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
+- the reusable **Retired patterns** (`.github/workflows/retired-patterns.yml`): [Retired patterns](#retired-patterns).
+- the **Failing items** reader (`failing-items/run.mjs`): a check's command, its red items printed (its header).
 
 ## What the gate does
 
@@ -31,18 +35,12 @@ shared logic.
 
 ## Runbook: add the gate to a new repo
 
-### 1. Set the secret + labels (one-time, per repo)
+### 1. Set the secret (one-time, per repo)
 Personal-account repos have no org secrets, so each repo needs its own. From your terminal
 (so the token isn't echoed anywhere):
 ```bash
 gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <owner>/<repo>
 # paste the same token the other repos use
-```
-`arch_audit` is **on by default**, and its lens files `tech-debt`+`audit:claude` issues — create
-those labels (or its `gh issue` calls fail), or set `arch_audit: false` in the caller to disable:
-```bash
-gh label create tech-debt     -R <owner>/<repo> --color fbca04 --description "Architectural debt or best-practice gap"
-gh label create "audit:claude" -R <owner>/<repo> --color 5319e7 --description "Filed by the Claude review gate (arch_audit lens)"
 ```
 
 ### 2. Add the caller — `.github/workflows/claude-review.yml`
@@ -145,7 +143,6 @@ always fails its own `claude-gate`. Therefore:
 | `model` | no | `opus` | Claude model (`sonnet` if you hit the weekly cap) |
 | `same_repo_only` | no | `false` | PUBLIC repos: skip fork PRs (no secrets on forks). Where every outside PR comes from a fork, the gate then reviews nothing: `stridon-presentational-websites` reviewed 0 PRs in 3.5 months and dropped its caller 2026-10-05 (its `.github/workflows/test.yml` tells why). |
 | `owner_handle` | no | `filiptrivan` | GitHub handle @mentioned on owner-reserved escalation |
-| `arch_audit` | no | `true` | **On by default.** Non-blocking architecture / tech-debt lens on the touched code. In-PR debt → 🟡 comment; bigger pre-existing legacy → one tracked `tech-debt`+`audit:claude` issue (first round only, deduped on open+closed fingerprints). Never affects the verdict. **Requires the `tech-debt` and `audit:claude` labels in the caller repo** (runbook step 1). Set `false` to disable per caller. |
 | `cross_repo` | no | `""` | Opt-in cross-repo contract check (prose): this repo's contract surface + which sibling to grep for consumer impact when the diff touches it. Empty = off. Findings → PR **summary only**. See [Cross-repo contract check](#cross-repo-contract-check-optional). |
 | `cross_repo_private_sibling` | no | `""` | `owner/repo` of a PRIVATE sibling, checked out read-only via the `CROSS_REPO_DEPLOY_KEY` secret into `.cross-repo/<owner>/<repo>`. |
 | `cross_repo_public_sibling` | no | `""` | `owner/repo` of a PUBLIC sibling, checked out (no key) into `.cross-repo/<owner>/<repo>`. |
@@ -196,11 +193,6 @@ input, and never moves again: it stays only for a caller not yet moved to
   correct `false` flips to `true` and the gate never passes. Compare booleans explicitly.
 - **Fail-closed is intentional:** a missing/unparseable verdict, an action error, or a flake all
   produce a red gate, never a silent green.
-- **`arch_audit` policy is hardcoded** (labels `tech-debt`/`audit:claude`, 1-issue/PR cap, fingerprint
-  format) in the shared prompt — and it's now **on by default for every caller**. Extract those values
-  to inputs (or a per-repo `audit_spec` symmetric with `review_spec`) the first time any caller needs
-  different values. It's also gated in two places (the `gh issue` tools/turn bump in `claude_args` and
-  the prompt section) — edit them as a pair.
 
 ---
 
@@ -239,20 +231,23 @@ Its tests: `node --test pointer-check/*.test.mjs`, run by `.github/workflows/tes
 
 ## Size cap
 
-Fails a commit, or CI, when a hand-written file is over 20,000 bytes (5,000 tokens, at bytes / 4)
-and its repo's Over-cap list, the folder `.over-cap-list/`, does not hold it, or when the list breaks
-one of its rules. What is judged, the list's rules and each mode: the header of `size-cap/size-cap.mjs`. A file
-a script or tool writes, or another project's text, is exempt only by a `linguist-generated` or
-`linguist-vendored` mark in the repo's `.gitattributes`, and a `size-cap=<bytes>` mark there narrows a
-file's cap below 20,000 bytes, never above. The refusals name no repo's files; a repo's
-`.size-cap.json` can add, for each kind of file, a line naming that repo's own guide.
+Fails a commit, or CI, when the change brings a new break of the Size cap: a hand-written file that
+crosses 20,000 bytes (5,000 tokens, at bytes / 4), or a new exemption mark. It is the first rule of
+the **Ratchet module** (`ratchet/`): the known breaks are read from the change's merge-base, so no
+list of breaks lives in a repo. A file already over the cap on the merge-base passes, also when it
+grows. What is judged and each mode: the header of `size-cap/size-cap.mjs`; the marks:
+`size-cap/marks.mjs`. A file a script writes is exempt by a `linguist-generated` mark in the repo's
+`.gitattributes`, and a new exemption line passes only when a script of the repo names the file
+(`size-cap/marks.mjs`). A
+`size-cap=<bytes>` mark there narrows a file's cap below 20,000 bytes, and a mark that widens a cap is
+refused. The refusals name no repo's files; a repo's `.size-cap.json` can add, for each kind of file,
+a line naming that repo's own guide.
 
 Run it from a repo checked out beside this one:
 
 ```bash
-node ../ci-workflows/size-cap/size-cap.mjs --staged            # the commit's files, as a pre-commit hook does
-node ../ci-workflows/size-cap/size-cap.mjs --base origin/main  # every tracked file, the list against main's
-node ../ci-workflows/size-cap/size-cap.mjs --write-list        # writes the list from the staged tree
+node ../ci-workflows/size-cap/size-cap.mjs --staged            # the index against HEAD, as a pre-commit hook does
+node ../ci-workflows/size-cap/size-cap.mjs --base origin/main  # HEAD against its merge-base with main
 ```
 
 Add the caller, a job in a workflow that runs on push and pull request; it passes the pull
@@ -264,8 +259,8 @@ request's base, or the push's previous tip, as `--base`:
 ```
 
 This repo is judged too: by its `.githooks/pre-commit`, once `scripts/setup-hooks.sh` points git
-there, and by the `size-cap` job of `.github/workflows/test.yml`, which also runs the tests,
-`node --test size-cap/*.test.mjs`.
+there, and by the `size-cap` job of `.github/workflows/test.yml`. Its `size cap tests` job runs
+every size cap test file, `node --test size-cap/*.test.mjs`.
 
 ## Consumer types
 
@@ -284,16 +279,17 @@ node ../ci-workflows/consumer-types/consumer-types.mjs refresh --provider <api c
 `check` exits 1 and prints each finding (repo, ref, file, line, field) when a consumer's type check
 fails. `refresh` writes only the types files that changed, and the caller commits them.
 
-Its tests: `node --test consumer-types/consumer-types.test.mjs`.
+Its tests: `node --test consumer-types/consumer-types.test.mjs`, run by `.github/workflows/test.yml`.
 
 ## No new plans
 
-Fails a commit, or CI, when a file under `docs/plans/` is not on its repo's `.plans-list`, or when the
-list gained a line. Each mode and the list's rules: the header of `no-new-plans/no-new-plans.mjs`.
+Fails a commit, or CI, when the change brings a new plan under `docs/plans/`. It is a rule of the
+**Ratchet module** (`ratchet/`): the known plans are read from the change's merge-base, so no list of
+plans lives in a repo. Each mode and what a plan is: the header of `no-new-plans/no-new-plans.mjs`.
 
 ```bash
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the commit's files, as a pre-commit hook does
-node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # every plan, the list against main's
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --staged            # the index against HEAD, as a pre-commit hook does
+node ../ci-workflows/no-new-plans/no-new-plans.mjs --base origin/main  # HEAD against its merge-base with main
 ```
 
 Add the caller, a job in a workflow that runs on push and pull request; it passes the pull request's
@@ -303,6 +299,73 @@ base, or the push's previous tip, as `--base`:
   no-new-plans:
     uses: filiptrivan/ci-workflows/.github/workflows/no-new-plans.yml@main
 ```
+
+## ADR numbers
+
+Fails a commit, or CI, when two files `docs/adr/NNNN-*.md` share one `NNNN`. It judges the whole
+tree. Its calls: the header of `adr-numbers/adr-numbers.mjs`.
+
+```bash
+node ../ci-workflows/adr-numbers/adr-numbers.mjs --staged  # the index, as a pre-commit hook does
+node ../ci-workflows/adr-numbers/adr-numbers.mjs           # HEAD's tree, as CI does
+```
+
+Add the caller, a job in a workflow that runs on a push to the base branch:
+
+```yaml
+  adr-numbers:
+    uses: filiptrivan/ci-workflows/.github/workflows/adr-numbers.yml@main
+```
+
+## Retired patterns
+
+Fails a push, or CI, when the change brings a new use of a Retired pattern whose rule refuses: a way of
+building that the repo's Target architecture retires, found by an ast-grep rule in the repo's
+`.retired-patterns.json` (umbrella ADR 0356 decision 10). It is a rule of the **Ratchet module**: the
+merge-base holds the known uses. A new rule starts record-only: its new use passes and goes to the
+helper record. A refusal prints the rule's Target architecture line. The rules file's form and each
+mode: the header of `retired-patterns/retired-patterns.mjs`. It runs in the push lane and on a pull
+request, never at a commit. It installs its pinned ast-grep on first use.
+
+```bash
+node ../ci-workflows/retired-patterns/retired-patterns.mjs --base origin/main  # HEAD against its merge-base with main
+```
+
+Add the caller, a job in a workflow that runs on pull request and by hand:
+
+```yaml
+  retired-patterns:
+    uses: filiptrivan/ci-workflows/.github/workflows/retired-patterns.yml@main
+```
+
+## Ratchet report
+
+Prints each rule of the **Ratchet module** with its breaks now, by repo, and its count at the end of
+each week, and the gate's median time of each week against its 10 minutes (umbrella ADR 0317). It
+also shows each check's and suite's wall time of each week, a suite's processor time per test, and
+what holds the run up: the check that most often ends last (umbrella ADR 0386). Two things are
+Friction patterns for the Improvement session. One is a rule whose breaks did not fall for two weeks.
+The other is a gate whose last 100 full check runs have a median over 10 minutes. No check fails a run on the gate's time. What
+it reads, and its options: the header of `ratchet/report-cli.mjs`.
+
+```bash
+node ci-workflows/ratchet/report-cli.mjs          # from the umbrella: each repo's origin/HEAD, over 8 weeks
+node ci-workflows/ratchet/report-cli.mjs --json   # the report as data, for the Improvement session
+```
+
+## No task lists
+
+Fails a commit, or CI, when a repo holds a task list: a file named `todo*.md`, in any case, or a
+TODO, FIXME or XXX comment. A task goes on the team's task board or in an issue. The word in a
+sentence, a string or a heading passes. What it refuses and passes: the header of
+`no-task-lists/no-task-lists.mjs`.
+
+```bash
+node ../ci-workflows/no-task-lists/no-task-lists.mjs --staged  # the files and lines the commit adds, as a pre-commit hook does
+node ../ci-workflows/no-task-lists/no-task-lists.mjs           # every file name and line HEAD tracks
+```
+
+It judges the whole tree, so CI's call needs no base.
 
 ---
 

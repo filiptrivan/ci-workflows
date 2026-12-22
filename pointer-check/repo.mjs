@@ -3,13 +3,14 @@
 // the names code declares and uses, and ADR numbers. Each index is built on first use. Every read
 // of a file's contents goes through the Repo, so a tree-mode Repo answers as a checkout does.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { Checkout } from "./checkout.mjs";
 import { headingTargetsIn, headwordTargetsIn, oldNameRowsIn } from "./headings.mjs";
 import { SiblingTreeError } from "./sibling-tree.mjs";
 import { MissingRefError, Tree } from "./tree.mjs";
-import { extensionOf, IDENTIFIER, languageOf, skipString } from "./scan.mjs";
+import { nameIndex, push, resolveSymbol } from "./names.mjs";
+import { extensionOf, languageOf, skipString } from "./scan.mjs";
 
 // What an import of an extensionless specifier may land on, in the order a bundler tries.
 export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].flatMap((extension) => [
@@ -17,38 +18,6 @@ export const MODULE_SUFFIXES = ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs"].f
   `/index.${extension}`,
 ]);
 
-const NAME = new RegExp(IDENTIFIER, "g");
-const TYPE_KEYWORD = "(?:class|interface|record(?:\\s+(?:struct|class))?|struct)";
-// What a declared class, interface, record or struct extends or implements.
-const HERITAGE = new RegExp(
-  `\\b${TYPE_KEYWORD}\\s+(${IDENTIFIER})(?:<[^>{]*>)?(?:\\([^)]*\\))?\\s*(?::|extends|implements)\\s*([^{;=]+)`,
-  "g",
-);
-// A name a file declares: a type, namespace, function or binding keyword before it, or a key that
-// opens an object type (`StorefrontProductDTO: {` in generated OpenAPI types).
-export const DECLARATION = new RegExp(
-  `\\b(?:${TYPE_KEYWORD}|enum|type|namespace|module|function\\*?|def|const|let|var)\\s+(${IDENTIFIER})|^\\s*(${IDENTIFIER})\\??\\s*:\\s*\\{`,
-  "gm",
-);
-// Each name the code of `text`, the contents of a file named `file`, declares, as DECLARATION reads
-// one in the names index (Repo `names`): comments and strings are blanked first. Each is
-// `{ name, line, indent }`: its line (1-based), and the count of blanks that open that line. Empty
-// for a file whose language has no names.
-export function declarationsIn(file, text) {
-  const language = languageOf(file);
-  if (!language?.names) return [];
-  const { code } = language.scan(text);
-  return [...code.matchAll(DECLARATION)].map((match) => {
-    const name = match[1] ?? match[2];
-    const at = match.index + match[0].lastIndexOf(name);
-    const lineStart = code.lastIndexOf("\n", at - 1) + 1;
-    return { name, line: code.slice(0, lineStart).split("\n").length, indent: /^[ \t]*/.exec(code.slice(lineStart))[0].length };
-  });
-}
-
-// A C# partial type: a source generator may add members in a part no tracked file holds.
-const PARTIAL = new RegExp(`\\bpartial\\s+${TYPE_KEYWORD}\\s+(${IDENTIFIER})`, "g");
-const MAX_HERITAGE_DEPTH = 5;
 const STOPWORDS = new Set(
   "the and for its are was not but with from into that this than then them they our one all any can each has had have who why how what when where which while".split(
     " ",
@@ -83,12 +52,14 @@ function words(text) {
 
 // One checkout, or one commit of a clone, and what a pointer resolves against in it.
 export class Repo {
-  // `siblingTrees`, by sibling name, the tree each named sibling is read at (sibling-tree.mjs).
-  // `at`, in tree mode only (Repo.at): `{ tree, siblingRefs, timeout }`.
-  constructor(root, siblingsBeside = root, siblingTrees = new Map(), at = undefined) {
+  // `siblingTrees`, by sibling name, the tree each named sibling is read at, and `cloneTrees`, by a
+  // clone's real path, the tree each sibling whose path lands on that clone is read at
+  // (sibling-tree.mjs). `at`, in tree mode only (Repo.at): `{ tree, siblingRefs, timeout }`.
+  constructor(root, siblingsBeside = root, { siblingTrees = new Map(), cloneTrees = new Map() } = {}, at = undefined) {
     this.root = root;
     this.siblingsBeside = siblingsBeside;
     this.siblingTrees = siblingTrees;
+    this.cloneTrees = cloneTrees;
     // Where the files come from: a Checkout (checkout.mjs) or a Tree (tree.mjs).
     this.source = at?.tree ?? new Checkout(root);
     this.siblingRefs = at?.siblingRefs;
@@ -129,7 +100,7 @@ export class Repo {
   // `label`: see the Tree constructor (tree.mjs). `timeout`: each git call's time limit in ms, for
   // this repo and its siblings (tree.mjs `Tree`).
   static at(clone, ref, { siblings = new Map(), label, timeout } = {}) {
-    return new Repo(clone, clone, new Map(), { tree: new Tree(clone, ref, { label, timeout }), siblingRefs: siblings, timeout });
+    return new Repo(clone, clone, {}, { tree: new Tree(clone, ref, { label, timeout }), siblingRefs: siblings, timeout });
   }
 
   static parseConfig(text) {
@@ -181,12 +152,10 @@ export class Repo {
       return this.siblings.get(name);
     }
     if (!this.siblings.has(name)) {
-      const paths = [this.config.siblings[name]].flat();
-      const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
-      const tree = this.siblingTrees.get(name);
+      const { paths, clone, named, tree } = this.whereSiblingIsRead(name);
       if (tree === undefined) this.siblings.set(name, clone ? new Repo(clone) : null);
       else {
-        const label = `--sibling-tree ${name}=${tree}`;
+        const label = named ? `--sibling-tree ${name}=${tree}` : `--clone-at ${clone}=${tree}`;
         if (!clone) throw new SiblingTreeError(`${label}: no clone of ${name} at ${paths.join(" or ")} beside ${this.siblingsBeside}`);
         try {
           this.siblings.set(name, Repo.at(clone, tree, { label }));
@@ -199,8 +168,21 @@ export class Repo {
     return this.siblings.get(name);
   }
 
-  // Reads each sibling that `siblingTrees` names at its tree, before a run starts. A name that is
-  // no sibling, or a tree that cannot be read, throws a SiblingTreeError.
+  // Where the sibling `name` is read: `{ paths, clone, named, tree }`, `paths` its settings' paths,
+  // `clone` the first of them that holds a clone, and `tree` the tree it is read at, undefined for
+  // its checkout: the tree `siblingTrees` names for it (`named` true), else the one `cloneTrees`
+  // names for its clone.
+  whereSiblingIsRead(name) {
+    const paths = [this.config.siblings[name]].flat();
+    const clone = paths.map((path) => resolve(this.siblingsBeside, path)).find((path) => existsSync(join(path, ".git")));
+    const named = this.siblingTrees.has(name);
+    const tree = named ? this.siblingTrees.get(name) : clone && this.cloneTrees.get(realpathSync(clone));
+    return { paths, clone, named, tree };
+  }
+
+  // Reads each sibling that `siblingTrees` names, or whose clone `cloneTrees` names, at its tree,
+  // before a run starts. A name that is no sibling, or a tree that cannot be read, throws a
+  // SiblingTreeError.
   readSiblingTrees() {
     for (const name of this.siblingTrees.keys()) {
       if (!Object.hasOwn(this.config.siblings, name)) {
@@ -208,6 +190,7 @@ export class Repo {
       }
       this.sibling(name);
     }
+    for (const name of this.siblingNames()) if (this.cloneTrees.size && this.whereSiblingIsRead(name).tree !== undefined) this.sibling(name);
   }
 
   siblingNames() {
@@ -239,13 +222,19 @@ export class Repo {
   // What a heading pointer lands on in a Markdown file; a glossary's index adds its headwords.
   // An index's own targets are its group rows, and each ranks as a heading. So a group outranks a
   // term of the same name, as the group's `###` heading did before the index became a table.
+  // A group file's own targets are its headings and headwords: a term a definition wraps to open
+  // a line mentions the term, and would make its headword ambiguous.
   headingTargets(file) {
     if (!this.headingTargetsByFile.has(file)) {
-      const own = headingTargetsIn(this.read(file) ?? "");
+      const text = this.read(file) ?? "";
+      const own = headingTargetsIn(text);
       const glossary = this.glossaryOf(file);
+      const index = posix.join(posix.dirname(posix.dirname(file)), "GLOSSARY.md");
       const targets = glossary
         ? [...own.map((target) => ({ ...target, isHeading: true })), ...glossary.headwords]
-        : own;
+        : this.glossaryOf(index)?.groups.includes(file)
+          ? [...own.filter((target) => target.isHeading), ...headwordTargetsIn(text)]
+          : own;
       this.headingTargetsByFile.set(file, targets);
     }
     return this.headingTargetsByFile.get(file);
@@ -254,7 +243,8 @@ export class Repo {
   // The glossary a Markdown file is the index of. A file named `GLOSSARY.md` with a `glossary/`
   // folder beside it is one, and a pointer to it names a term wherever its entry is: its targets
   // are the headwords of each group file directly in that folder, and its Old name list's rows come
-  // from `glossary/old-names.json` and each `glossary/old-names/*.json`. Undefined when the file is
+  // from `glossary/old-names.json` and each `glossary/old-names/*.json`; `groups` lists the group
+  // files. Undefined when the file is
   // no glossary's index, or that folder holds no group file.
   glossaryOf(file) {
     if (posix.basename(file) !== "GLOSSARY.md") return undefined;
@@ -271,7 +261,11 @@ export class Repo {
         file,
         groups.length === 0
           ? undefined
-          : { headwords: read(groups).flatMap((text) => headwordTargetsIn(text)), oldNames: oldNameRowsIn(read(lists)) },
+          : {
+              groups,
+              headwords: read(groups).flatMap((text) => headwordTargetsIn(text)),
+              oldNames: oldNameRowsIn(read(lists)),
+            },
       );
     }
     return this.glossaries.get(file);
@@ -295,68 +289,18 @@ export class Repo {
     return false;
   }
 
-  // Per code file, the names its code uses (with comments and strings blanked, and, separately,
-  // with strings kept), the string literals that are exactly a name, the types it declares, which
-  // of them are partial, and what each extends. A name only a comment, a log message or a
-  // migration's column string still mentions is gone from code, which is how a rename is caught.
+  // See names.mjs `nameIndex`.
   get names() {
-    if (!this._names) {
-      const code = [];
-      const withStrings = [];
-      const literals = [];
-      const declares = new Map();
-      const partials = new Set();
-      const bases = new Map();
-      const named = this.scanned.filter((file) => languageOf(file)?.names);
-      const texts = this.readAll(named);
-      named.forEach((file, at) => {
-        const language = languageOf(file);
-        const text = texts[at];
-        if (text === undefined) return;
-        const scanned = language.scan(text);
-        const index = code.length;
-        code.push(new Set(scanned.code.match(NAME) ?? []));
-        withStrings.push(new Set(scanned.withStrings.match(NAME) ?? []));
-        literals.push(new Set(scanned.literals));
-        for (const match of scanned.code.matchAll(DECLARATION)) push(declares, match[1] ?? match[2], index);
-        for (const match of scanned.code.matchAll(PARTIAL)) partials.add(match[1]);
-        for (const match of scanned.code.matchAll(HERITAGE)) {
-          for (const base of match[2].split(/,|\bextends\b|\bimplements\b/)) {
-            const name = base.trim().match(new RegExp(`^${IDENTIFIER}`))?.[0];
-            if (name) push(bases, match[1], name);
-          }
-        }
-      });
-      this._names = { code, withStrings, literals, declares, partials, bases };
-    }
+    this._names ??= nameIndex(
+      this.scanned.filter((file) => languageOf(file)?.names),
+      (paths) => this.readAll(paths),
+    );
     return this._names;
   }
 
-  // `Type.member`: true when a file declaring the type, or one of ours it extends, uses the member;
-  // undefined when the type is not ours at all. A type extending one we do not declare (Spiderly's
-  // `BusinessObject<long>`), or a partial one, may get the member from code no tracked file holds,
-  // so there it is enough that our code uses the type and the member together somewhere.
-  memberOf(type, member, depth = 0) {
-    const { code, declares, partials, bases } = this.names;
-    const files = declares.get(type);
-    if (!files) return undefined;
-    if (files.some((file) => code[file].has(member))) return true;
-    let unseen = partials.has(type);
-    for (const base of depth < MAX_HERITAGE_DEPTH ? (bases.get(type) ?? []) : []) {
-      const found = this.memberOf(base, member, depth + 1);
-      if (found) return true;
-      if (found === undefined) unseen = true;
-    }
-    return unseen && usedTogether(code, [type, member]);
-  }
-
-  // Only the head and its first member are checked: `Category.Products.Any()` goes on into a
-  // library's API, which no declaration of ours can vouch for.
+  // See names.mjs `resolveSymbol`.
   resolveSymbol(text) {
-    const [head, member] = text.replace(/\(.*\)$/, "").split(".");
-    const { code, withStrings, literals, declares } = this.names;
-    if (!member) return Number(declares.has(head) || usedTogether(code, [head]) || usedTogether(literals, [head]));
-    return Number(this.memberOf(head, member) ?? usedTogether(withStrings, [head, member]));
+    return resolveSymbol(this.names, text);
   }
 
   get adrs() {
@@ -404,14 +348,4 @@ function linkedFiles(files, links) {
     }
   }
   return linked;
-}
-
-function usedTogether(files, names) {
-  return files.some((tokens) => names.every((name) => tokens.has(name)));
-}
-
-function push(map, key, value) {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
 }

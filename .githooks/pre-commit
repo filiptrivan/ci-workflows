@@ -8,3 +8,10 @@ if ! out=$(node "$(git rev-parse --show-toplevel)/size-cap/size-cap.mjs" --stage
   printf '%s\n' "$out"
   exit 1
 fi
+
+# No task lists on the files and lines this commit adds, from this checkout's own copy of the check
+# (no-task-lists/no-task-lists.mjs).
+if ! out=$(node "$(git rev-parse --show-toplevel)/no-task-lists/no-task-lists.mjs" --staged 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
