@@ -3,26 +3,22 @@
     {
       "name": "pointer check tests",
       "fast": false,
-      "command": "node --test pointer-check/*.test.mjs",
-      "ci": ["pointer check tests"]
+      "command": "node --test pointer-check/*.test.mjs"
     },
     {
       "name": "workflow policy tests",
       "fast": false,
-      "command": "node --test workflow-policy/*.test.mjs",
-      "ci": ["workflow policy tests"]
+      "command": "node --test workflow-policy/*.test.mjs"
     },
     {
       "name": "check moments tests",
       "fast": false,
-      "command": "node --test check-moments/*.test.mjs",
-      "ci": ["check moments tests"]
+      "command": "node --test check-moments/*.test.mjs"
     },
     {
       "name": "consumer types tests",
       "fast": false,
-      "command": "node --test consumer-types/*.test.mjs",
-      "ci": ["consumer types tests"]
+      "command": "node --test consumer-types/*.test.mjs"
     },
     {
       "name": "ratchet tests",
@@ -32,26 +28,22 @@
     {
       "name": "size cap tests",
       "fast": false,
-      "command": "node --test size-cap/*.test.mjs",
-      "ci": ["size cap tests"]
+      "command": "node --test size-cap/*.test.mjs"
     },
     {
       "name": "no new plans tests",
       "fast": false,
-      "command": "node --test no-new-plans/*.test.mjs",
-      "ci": ["no new plans tests"]
+      "command": "node --test no-new-plans/*.test.mjs"
     },
     {
       "name": "adr numbers tests",
       "fast": false,
-      "command": "node --test adr-numbers/*.test.mjs",
-      "ci": ["adr numbers tests"]
+      "command": "node --test adr-numbers/*.test.mjs"
     },
     {
       "name": "own changes tests",
       "fast": false,
-      "command": "node --test own-changes/*.test.mjs",
-      "ci": ["own changes tests"]
+      "command": "node --test own-changes/*.test.mjs"
     },
     {
       "name": "no task lists tests",
@@ -66,8 +58,7 @@
     {
       "name": "size cap",
       "fast": true,
-      "command": "node size-cap/size-cap.mjs --base origin/main",
-      "ci": ["size-cap / size cap"]
+      "command": "node size-cap/size-cap.mjs --base origin/main"
     }
   ]
 }
