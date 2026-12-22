@@ -1,20 +1,21 @@
-// The Renovate preset of every repo (umbrella ADR 0374, a dependency update is a pull request to the
-// Base branch, the Merge queue lands it when its fields say ready). The Factory box's weekly Renovate
-// run gives it to each repo, so a repo needs no config of its own (ADR 0374 decisions 9 and 11). A repo
-// that has one extends it as "github>filiptrivan/ci-workflows//renovate/default.json5" and adds only its
-// managers and exceptions.
+// The Renovate preset of every repo (umbrella ADR 0374). The Factory box's weekly Renovate run gives
+// it to each repo, so a repo needs no config of its own (ADR 0374 decisions 9 and 11). A repo config
+// extends it as "github>filiptrivan/ci-workflows//renovate/default.json5" and adds only its exceptions.
 //
-// Renovate never merges: automerge stays at Renovate's default, off. Each update is a pull request to
-// the Base branch. The Merge queue lands a pull request with the `queue` label once every check of its
-// head is green. The Software factory takes each major and each red update (ADR 0374 decisions 1, 2, 5).
+// Each update is a pull request to the Base branch. Renovate never merges: automerge stays off, its
+// default. The Merge queue lands a pull request with the `queue` label when all its checks are green.
+// The Software factory takes each `major` pull request and each red one (ADR 0374 decisions 1, 2, 5).
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  // Renovate's default families, such as one monorepo, are the only groups (ADR 0374 decision 6).
+  // config:recommended holds Renovate's default families (group:monorepos, group:recommended), the
+  // only groups (ADR 0374 decision 6). It also brings replacements:all, workarounds:all,
+  // :semanticPrefixFixDepsChoreOthers (`fix` for a runtime npm dependency, `chore` for others) and
+  // :ignoreModulesAndTests (no update in a test, tests, examples or fixtures folder).
   extends: ["config:recommended"],
   // A failing update's pull request shows with the other pull requests. A dashboard issue adds noise.
   dependencyDashboard: { enabled: false },
-  // A pull request is rebased only when it conflicts. A rebase on each Base branch push would move its
-  // head, and the queue withdraws a change whose head moved (ADR 0374 decision 4).
+  // Renovate rebases a pull request only when it conflicts. Each rebase moves the head, and the
+  // queue withdraws a change whose head moved (ADR 0374 decision 4).
   rebaseWhen: "conflicted",
   // A wait of 14 days lets a registry pull a bad or malicious release before we take it (Renovate's
   // noise reduction advice, docs.renovatebot.com, read 2026-11-28). "strict" makes no branch before then.
@@ -25,21 +26,21 @@
   // (debug run pa-cms 48299940165, 2026-12-09). Write would let the token post a false pre-push-checks.
   statusCheckNames: { minimumReleaseAge: null },
   // A fix for a GitHub advisory skips the wait. It comes in the next run, at the lowest version that
-  // fixes it. Renovate needs Dependabot alerts read for it. `security` gives the factory ticket of a
-  // security major `expedite`. It never adds `queue`: the update-type rules below give a security patch
-  // or minor `queue`, and a security major only `major`, so the factory takes it (spec pacms-workspace#5400).
+  // fixes it. Renovate needs Dependabot alerts read for it. The Merge queue reads `security` when it
+  // files a major's ticket. This config adds no `queue`: the update-type rules below add it.
   vulnerabilityAlerts: { enabled: true, addLabels: ["security"] },
   packageRules: [
     {
-      // addLabels, never labels: labels replaces the list, and a repo or a later rule may add its own.
+      // addLabels adds to the list. labels replaces it, and a repo or a later rule may add its own.
       // A lock file refresh moves packages only inside their ranges, as a minor does.
-      description: "The Merge queue lands a patch, a minor, a digest, a pin and a lock file refresh once its checks are green.",
+      description: "The Merge queue lands a patch, a minor, a digest, a pin and a lock file refresh when their checks are green.",
       matchUpdateTypes: ["patch", "minor", "digest", "pin", "pinDigest", "lockFileMaintenance"],
       addLabels: ["queue"],
     },
     {
-      description: "A major is a Software factory ticket: an agent reads its breaking changes and changes our code.",
-      matchUpdateTypes: ["major"],
+      // A replacement puts a package of a new name in place of the old one, so our code changes too.
+      description: "The Software factory takes a major and a replacement: an agent reads the changes and changes our code.",
+      matchUpdateTypes: ["major", "replacement"],
       addLabels: ["major"],
     },
     {
