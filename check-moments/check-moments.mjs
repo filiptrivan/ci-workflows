@@ -3,27 +3,21 @@
 // and the paths the place changes. It lives here, since each repo's hooks already reach this clone
 // beside the umbrella, and a lone clone has no umbrella. A hook that finds no clone runs the fast
 // checks its paths reach, as a commit does. The umbrella's Check plan gives the same answer
-// (umbrella scripts/check-plan/places.mjs; umbrella ADR 0334 decision 1), and an umbrella test holds
+// (umbrella scripts/check-plan/check-places.mjs; umbrella ADR 0334 decision 1), and an umbrella test holds
 // the two equal (scripts/deploy-watch/own-manifest.fixtures.mjs).
 
 // The places: a commit, a merge commit included; the Merge command's hand-over at a ticket's close;
 // the Merge queue; and the Tip watch's nightly run. A commit runs each check by its `commit` bash,
-// every other place by its `push` bash (umbrella ADR 0397 decision 1).
+// every other place by its `push` bash.
 export const PLACES = ["commit", "close", "queue", "nightly"];
 
-// Whether a check runs at a place, by the manifest's `fast`. Every commit runs only the fast
-// checks: a person's commit, a factory session's commit and a merge commit (umbrella ADR 0385
-// decision 7). The Merge replay check lets a merge change only its conflicted lines. So a slow
-// check at a commit refused a merge that needs its fix in a later commit (pacms-workspace#5586).
-// Every other place runs every check that has a `push` bash. The umbrella's reader refuses a check
-// with none, unless it names a Queue exception (umbrella ADR 0334 decision 2).
-// The pre-push hooks of pa-cms and pa-storefront are not a place: they run the fast checks too.
-const RUNS = {
-  commit: ({ fast }) => fast === true,
-  close: () => true,
-  queue: () => true,
-  nightly: () => true,
-};
+// Every commit runs only the fast checks (the manifest's `fast`): a person's commit, a factory
+// session's commit and a merge commit (umbrella ADR 0385 decision 7). The Merge replay check lets a
+// merge change only its conflicted lines. So a slow check at a commit refused a merge that needs its
+// fix in a later commit (pacms-workspace#5586). Every other place runs each check that has a `push`
+// bash. The umbrella's reader refuses a check with none, unless it names a Queue exception (umbrella
+// ADR 0334 decision 2). The pre-push hooks of pa-cms and pa-storefront are not a place: they run the
+// fast checks too.
 
 function mustBePlace(place) {
   if (!PLACES.includes(place)) throw new Error(`no place ${place}; the places are ${PLACES.join(", ")}`);
@@ -36,8 +30,8 @@ function mustBePlace(place) {
  */
 export function commandAt(check, place) {
   mustBePlace(place);
-  if (!RUNS[place](check)) return null;
-  return check.commands?.[place === "commit" ? "commit" : "push"] ?? check.command ?? null;
+  if (place !== "commit") return check.commands?.push ?? check.command ?? null;
+  return check.fast === true ? (check.commands?.commit ?? check.command ?? null) : null;
 }
 
 /** The places `check` runs at, in PLACES' order. */
