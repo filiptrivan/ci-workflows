@@ -5,12 +5,17 @@
 // Another repo's step runs it over its own workflows, their pending `.afk/workflows/` patches
 // applied, and fails on any problem:
 //
-//   node pins.mjs [--root <dir>]     <dir> defaults to the current directory
+//   node pins.mjs [--root <dir>]     <dir>, the repo's root, defaults to the current directory
+//
+// After its problems, a red run prints a Failing item for each workflow it refuses, a `file` item
+// named `pins` (failing-items/readers.mjs `failingItemLine`), so a Merge queue compares them. A run
+// that read no workflow prints a `check` item named `pins`.
 
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { failingItemLine } from "../failing-items/readers.mjs";
 import { effectiveWorkflows, indentOf, jobsOf } from "./workflows.mjs";
 
 /**
@@ -204,19 +209,25 @@ function main(argv) {
     workflows = existsSync(dir) ? effectiveWorkflows(root) : [];
   } catch (error) {
     console.log(`pins: the workflows under ${dir} could not be read: ${error.message}`);
+    console.log(failingItemLine({ kind: "check", name: "pins", message: "the workflows could not be read" }));
     return 1;
   }
   if (workflows.length === 0) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
+    console.log(failingItemLine({ kind: "check", name: "pins", message: "no workflow was read" }));
     return 1;
   }
-  const problems = pinProblems(workflows);
+  const refused = workflows.map((workflow) => ({ workflow, problems: pinProblems([workflow]) })).filter(({ problems }) => problems.length);
+  const problems = refused.flatMap(({ problems }) => problems);
   for (const problem of problems) console.log(problem);
   console.log(
     problems.length
       ? `pins: ${plural(problems.length, "problem")}`
       : `pins: no job runs on ubuntu-latest, fetches an npm package with no version or sets up Node from anything but .nvmrc (${plural(workflows.length, "workflow")})`,
   );
+  for (const { workflow, problems: [first] } of refused) {
+    console.log(failingItemLine({ kind: "file", file: `.github/workflows/${workflow.name}`, name: "pins", message: first.slice(`${workflow.name}: `.length) }));
+  }
   return problems.length ? 1 : 0;
 }
 
