@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
+import { FAILING_ITEM_PREFIX } from "../failing-items/readers.mjs";
 import { pinProblems } from "./pins.mjs";
 import { effectiveWorkflows } from "./workflows.mjs";
 
@@ -281,7 +281,7 @@ test("the command fails a root with no workflow to read, so a wrong --root never
   try {
     assert.deepEqual(runPins("--root", empty), {
       status: 1,
-      output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n${FAILING_ITEM_PREFIX}{"kind":"check","name":"workflow policy"}\n`,
+      output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n`,
     });
   } finally {
     rmSync(empty, { recursive: true, force: true });

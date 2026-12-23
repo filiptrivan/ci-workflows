@@ -199,9 +199,6 @@ export const pinProblems = (workflows) => pinFindings(workflows).map(({ text }) 
  */
 export const findingItem = ({ workflow, job, line, rule }) => ({ kind: "file", file: `.github/workflows/${workflow}`, name: `pins: job ${job} ${rule}`, ...(Number.isInteger(line) && line > 0 && { line }) });
 
-/** The Failing item of a run that checked nothing: the check's own name, which each repo's Pre-push checks file gives it. */
-export const NOTHING_CHECKED_ITEM = { kind: "check", name: "workflow policy" };
-
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function main(argv) {
@@ -220,12 +217,10 @@ function main(argv) {
     workflows = existsSync(dir) ? effectiveWorkflows(root) : [];
   } catch (error) {
     console.log(`pins: the workflows under ${dir} could not be read: ${error.message}`);
-    console.log(failingItemLine(NOTHING_CHECKED_ITEM));
     return 1;
   }
   if (workflows.length === 0) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
-    console.log(failingItemLine(NOTHING_CHECKED_ITEM));
     return 1;
   }
   const problems = pinFindings(workflows);
