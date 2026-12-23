@@ -7,9 +7,8 @@
 //
 //   node pins.mjs [--root <dir>]     <dir>, the repo's root, defaults to the current directory
 //
-// After its problems, a red run prints a Failing item for each workflow it refuses, a `file` item
-// named `pins` (failing-items/readers.mjs `failingItemLine`), so a Merge queue compares them. A run
-// that read no workflow prints a `check` item named `pins`.
+// A run that cannot read the workflows, or reads none, prints a `check` item named `pins`
+// (failing-items/readers.mjs `failingItemLine`), so a wrong --root never passes.
 
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
