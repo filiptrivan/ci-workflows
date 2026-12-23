@@ -5,7 +5,10 @@
 // Another repo's step runs it over its own workflows, their pending `.afk/workflows/` patches
 // applied, and fails on any problem. It prints each problem, then each one's Failing item:
 //
-//   node pins.mjs [--root <dir>]     <dir> defaults to the current directory
+//   node pins.mjs [--root <dir>]     <dir>, the repo's root, defaults to the current directory
+//
+// A run that cannot read the workflows, or reads none, prints a `check` item named `pins`
+// (failing-items/readers.mjs `failingItemLine`), so a wrong --root never passes.
 
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -214,10 +217,12 @@ function main(argv) {
     workflows = existsSync(dir) ? effectiveWorkflows(root) : [];
   } catch (error) {
     console.log(`pins: the workflows under ${dir} could not be read: ${error.message}`);
+    console.log(failingItemLine({ kind: "check", name: "pins", message: "the workflows could not be read" }));
     return 1;
   }
   if (workflows.length === 0) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
+    console.log(failingItemLine({ kind: "check", name: "pins", message: "no workflow was read" }));
     return 1;
   }
   const findings = pinFindings(workflows);

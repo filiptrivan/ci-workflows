@@ -247,7 +247,7 @@ function runPins(...args) {
   return { status: run.status, output: run.stdout + run.stderr };
 }
 
-test("the command reads a tree's workflows with their pending patch applied, failing one that moves a job to ubuntu-latest", () => {
+test("the command reads a tree's workflows with their pending patch applied, failing one that moves a job to ubuntu-latest with a Failing item on it", () => {
   const repo = mkdtempSync(join(tmpdir(), "pins-"));
   try {
     const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -292,10 +292,13 @@ test("each problem is a Failing item of its workflow file, named by its job and 
   );
 });
 
-test("the command fails a root with no workflow to read, so a wrong --root never passes", () => {
+test("the command fails a root with no workflow to read, with a check item, so a wrong --root never passes", () => {
   const empty = mkdtempSync(join(tmpdir(), "pins-"));
   try {
-    assert.deepEqual(runPins("--root", empty), { status: 1, output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n` });
+    assert.deepEqual(runPins("--root", empty), {
+      status: 1,
+      output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n::failing-item::{"kind":"check","name":"pins","message":"no workflow was read"}\n`,
+    });
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }

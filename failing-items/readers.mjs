@@ -7,6 +7,7 @@
 //             `file` and its rule
 //   test      a vitest failure, ` FAIL  |project| file > group > case`; a test file that failed
 //             outside any test, ` FAIL  file [ file ]`, is a `file` item named `vitest`
+//   file      an actionlint finding, `file:line:col: message [rule]`: `file`, named `actionlint <rule>`
 //   test      a Karma failure, `<browser> (<platform>) <suites and case> FAILED`. Karma names no
 //             test file, so `file` is the Karma project's folder, which the run must name
 //   any       a line already in the form, which a program of the check printed itself
@@ -34,6 +35,7 @@ const ESLINT_FILE = /^(\/\S+)$/;
 const ESLINT_FINDING = /^\s+(?<line>\d+):\d+\s+(?:error|warning)\s+(?<message>.+?)(?:\s{2,}(?<rule>\S+))?$/;
 const VITEST_TEST = /^\s*FAIL\s+(?:\|[^|]*\|\s+)?(?<file>\S+) > (?<name>.+)$/;
 const VITEST_FILE = /^\s*FAIL\s+(?:\|[^|]*\|\s+)?(?<file>\S+) \[ .* \]$/;
+const ACTIONLINT_FINDING = /^(?<file>[^\s:][^:]*):(?<line>\d+):\d+: (?<message>.+) \[(?<rule>[\w-]+)\]$/;
 const KARMA_TEST = /^\S.*? \([^)]*\) (?<name>.+) FAILED$/;
 
 /** `file` as a path from `root`, given from the folder `base` or as an absolute path. */
@@ -91,6 +93,11 @@ export function outputReader({ root, karma = null }) {
     if (finding) {
       const { line: at, message, rule } = finding.groups;
       return [{ kind: "file", file: eslintFiles.get(base), name: rule ?? "eslint", line: Number(at), message }];
+    }
+    const actionlint = ACTIONLINT_FINDING.exec(line);
+    if (actionlint) {
+      const { file, line: at, message, rule } = actionlint.groups;
+      return [{ kind: "file", file: fromRoot(root, base, file), name: `actionlint ${rule}`, line: Number(at), message }];
     }
     const test = VITEST_TEST.exec(line);
     if (test) return [{ kind: "test", file: fromRoot(root, base, test.groups.file), name: test.groups.name }];
