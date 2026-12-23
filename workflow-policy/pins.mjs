@@ -3,7 +3,7 @@
 // names a version, and every setup-node step reads its Node from a `.nvmrc`, read as `workflows.mjs`
 // reads a workflow. Why the rule: `pins.test.mjs`'s header.
 // Another repo's step runs it over its own workflows, their pending `.afk/workflows/` patches
-// applied, and fails on any problem:
+// applied, and fails on any problem. It prints each problem, then each one's Failing item:
 //
 //   node pins.mjs [--root <dir>]     <dir> defaults to the current directory
 
@@ -140,7 +140,7 @@ const keyLine = (step, key) => step.find((line) => new RegExp(`^\\s*(-\\s+)?(["'
 const valueOf = (line) => line.code.replace(/^[^:]*:\s*/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
 
 /**
- * How a step sets up a Node other than the one a `.nvmrc` names, naming the line, or null for a step
+ * How a step sets up a Node other than the one a `.nvmrc` names, `{ what, line }`, or null for a step
  * that runs no setup-node or reads a `.nvmrc`: a `node-version`, which setup-node takes over a
  * `node-version-file` ("If both the `node-version` and the `node-version-file` inputs are provided
  * then the `node-version` input is used", its docs/advanced-usage.md on `main`, read 2026-11-05),
@@ -152,52 +152,49 @@ function setupNodeProblem(step) {
   // `i`: GitHub's owner and repository names ignore case.
   if (!uses || !/^actions\/setup-node@/i.test(valueOf(uses))) return null;
   const version = keyLine(step, "node-version");
-  if (version) return `writes its Node version in setup-node (line ${version.number})`;
+  if (version) return { what: "writes its Node version in setup-node", line: version.number };
   const file = keyLine(step, "node-version-file");
   if (file && /(^|\/)\.nvmrc$/.test(valueOf(file))) return null;
-  return `runs setup-node with no .nvmrc to read (line ${(file ?? uses).number})`;
+  return { what: "runs setup-node with no .nvmrc to read", line: (file ?? uses).number };
 }
 
 /** How a problem with `spec`, read on line `number`, is mended. */
 const nameOne = (spec, number) => `with no version (line ${number}); name one, ${spec.replace(/@latest$/, "")}@<version>`;
 
 /**
- * What breaks the pin rule in `workflows` (`{ name, text }` each), one finding per problem: `{
- * workflow, job, line, rule, text }`, `rule` short and stable, `text` the line that names the
- * workflow, the job and the line and says how to mend it. A problem is a job that names
- * `ubuntu-latest` outside a comment and its steps, its matrix included, each package a job fetches
- * from npm at run time with no version, and each setup-node step that reads its Node from no `.nvmrc`.
+ * What breaks the pin rule in `workflows` (`{ name, text }` each), one finding per problem: `text`, a
+ * line naming the workflow, the job and the line, and `item`, its Failing item (`failingItemLine`).
+ * The item is of the workflow's file, and its name is the job and the rule, so a second job that
+ * breaks a rule is a new item. Found: a job that names `ubuntu-latest` outside a comment and its
+ * steps, its matrix included, each package a job fetches from npm at run time with no version, and
+ * each setup-node step that reads its Node from no `.nvmrc`.
  */
 export function pinFindings(workflows) {
   const findings = [];
   for (const { name, text } of workflows) {
     for (const job of jobsOf(text)) {
       const where = `${name}: job \`${job.id}\``;
-      const found = (line, rule, problem) => findings.push({ workflow: name, job: job.id, line, rule, text: `${where} ${problem}` });
+      const found = (rule, line, problem) => {
+        const message = `${where} ${problem}`;
+        findings.push({ text: message, item: { kind: "file", file: `.github/workflows/${name}`, name: `${job.id}: ${rule}`, line, message } });
+      };
       const latest = outsideSteps(job).find((line) => /\bubuntu-latest\b/.test(line.code));
-      if (latest) found(latest.number, "runs on ubuntu-latest", `runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
+      if (latest) found("ubuntu-latest", latest.number, `runs on ubuntu-latest (line ${latest.number}); name a version, ubuntu-24.04`);
       for (const { number, code } of commandLines(job)) {
-        for (const spec of globalInstalls(code).filter(unversioned)) found(number, `installs ${spec} globally with no version`, `installs ${spec} globally ${nameOne(spec, number)}`);
-        for (const spec of npxFetches(code).filter(unversioned)) found(number, `runs ${spec} through npx -y with no version`, `runs ${spec} through npx -y ${nameOne(spec, number)}`);
+        for (const spec of globalInstalls(code).filter(unversioned)) found(`npm ${spec} with no version`, number, `installs ${spec} globally ${nameOne(spec, number)}`);
+        for (const spec of npxFetches(code).filter(unversioned)) found(`npx ${spec} with no version`, number, `runs ${spec} through npx -y ${nameOne(spec, number)}`);
       }
       for (const step of stepsOf(job)) {
         const problem = setupNodeProblem(step);
-        if (problem) found(step[0]?.number, "sets up Node from no .nvmrc", `${problem}; read the Node from .nvmrc, node-version-file: .nvmrc`);
+        if (problem) found("Node not from .nvmrc", problem.line, `${problem.what} (line ${problem.line}); read the Node from .nvmrc, node-version-file: .nvmrc`);
       }
     }
   }
   return findings;
 }
 
-/** pinFindings' problems as lines, each naming the workflow, the job and the line. */
+/** What breaks the pin rule in `workflows`, one line per problem (`pinFindings`' `text`). The umbrella's scripts/workflows/pins.cross.test.mjs reads it. */
 export const pinProblems = (workflows) => pinFindings(workflows).map(({ text }) => text);
-
-/**
- * The Failing item of `finding` (the PACMS umbrella's scripts/check-plan/failing-items.mjs form):
- * the workflow file it refuses, and its rule and job as its name, so a second job that breaks a rule
- * is an item of its own. The line counts in no identity.
- */
-export const findingItem = ({ workflow, job, line, rule }) => ({ kind: "file", file: `.github/workflows/${workflow}`, name: `pins: job ${job} ${rule}`, ...(Number.isInteger(line) && line > 0 && { line }) });
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -223,14 +220,16 @@ function main(argv) {
     console.log(`pins: no workflow read under ${dir}, so nothing was checked`);
     return 1;
   }
-  const problems = pinFindings(workflows);
-  for (const problem of problems) console.log(`${problem.text}\n${failingItemLine(findingItem(problem))}`);
+  const findings = pinFindings(workflows);
+  for (const { text } of findings) console.log(text);
   console.log(
-    problems.length
-      ? `pins: ${plural(problems.length, "problem")}`
+    findings.length
+      ? `pins: ${plural(findings.length, "problem")}`
       : `pins: no job runs on ubuntu-latest, fetches an npm package with no version or sets up Node from anything but .nvmrc (${plural(workflows.length, "workflow")})`,
   );
-  return problems.length ? 1 : 0;
+  // Last, so a person reads the problems first; the Merge queue reads only these lines.
+  for (const { item } of findings) console.log(failingItemLine(item));
+  return findings.length ? 1 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

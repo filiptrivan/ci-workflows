@@ -23,8 +23,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { FAILING_ITEM_PREFIX } from "../failing-items/readers.mjs";
-import { pinProblems } from "./pins.mjs";
+import { FAILING_ITEM_PREFIX } from "../ratchet/cli.mjs";
+import { pinFindings, pinProblems } from "./pins.mjs";
 import { effectiveWorkflows } from "./workflows.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -264,25 +264,38 @@ test("the command reads a tree's workflows with their pending patch applied, fai
     writeFileSync(join(repo, ".afk/workflows/test.yml.patch"), git("diff", "HEAD", "--", ".github/workflows/test.yml"));
     git("checkout", "--", ".github/workflows/test.yml");
 
-    assert.deepEqual(runPins("--root", repo), {
-      status: 1,
-      output:
-        "test.yml: job `unit` runs on ubuntu-latest (line 7); name a version, ubuntu-24.04\n" +
-        `${FAILING_ITEM_PREFIX}{"kind":"file","file":".github/workflows/test.yml","name":"pins: job unit runs on ubuntu-latest","line":7}\n` +
-        "pins: 1 problem\n",
-    });
+    const problem = "test.yml: job `unit` runs on ubuntu-latest (line 7); name a version, ubuntu-24.04";
+    const item = { kind: "file", file: ".github/workflows/test.yml", name: "unit: ubuntu-latest", line: 7, message: problem };
+    assert.deepEqual(runPins("--root", repo), { status: 1, output: `${problem}\npins: 1 problem\n${FAILING_ITEM_PREFIX}${JSON.stringify(item)}\n` });
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
 });
 
+test("each problem is a Failing item of its workflow file, named by its job and rule", () => {
+  const text = `${GLOBAL_INSTALL}  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx -y prettier --check .
+`;
+  assert.deepEqual(
+    pinFindings([{ name: "ci.yml", text }]).map(({ item: { file, name, line } }) => ({ file, name, line })),
+    [
+      { file: ".github/workflows/ci.yml", name: "integration-test: npm verdaccio with no version", line: 9 },
+      { file: ".github/workflows/ci.yml", name: "unit: ubuntu-latest", line: 13 },
+      { file: ".github/workflows/ci.yml", name: "unit: npx prettier with no version", line: 18 },
+      { file: ".github/workflows/ci.yml", name: "unit: Node not from .nvmrc", line: 17 },
+    ],
+  );
+});
+
 test("the command fails a root with no workflow to read, so a wrong --root never passes", () => {
   const empty = mkdtempSync(join(tmpdir(), "pins-"));
   try {
-    assert.deepEqual(runPins("--root", empty), {
-      status: 1,
-      output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n`,
-    });
+    assert.deepEqual(runPins("--root", empty), { status: 1, output: `pins: no workflow read under ${join(empty, ".github/workflows")}, so nothing was checked\n` });
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
