@@ -55,6 +55,24 @@ test("an ESLint stylish report gives a file item for each finding, named by its 
   ]);
 });
 
+test("an actionlint finding gives a file item for each rule a workflow breaks, and its snippet lines none", () => {
+  // actionlint 1.7.12's output on a broken workflow (2026-12-22), its long messages cut.
+  const lines = [
+    '.github/workflows/bad.yml:9:35: "github.event.head_commit.message" is potentially untrusted. avoid using it directly in inline scripts. [expression]',
+    "  |",
+    "9 |       - run: echo $FOO | grep ${{ github.event.head_commit.message }}",
+    "  |                                   ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    '.github/workflows/bad.yml:12:11: input "nope" is not defined in action "actions/checkout@v4". available inputs are "clean", "ref" [action]',
+    "   |",
+    "12 |           nope: 1",
+  ];
+
+  assert.deepEqual(itemsOf(lines), [
+    { kind: "file", file: ".github/workflows/bad.yml", name: "actionlint expression", line: 9, message: '"github.event.head_commit.message" is potentially untrusted. avoid using it directly in inline scripts.' },
+    { kind: "file", file: ".github/workflows/bad.yml", name: "actionlint action", line: 12, message: 'input "nope" is not defined in action "actions/checkout@v4". available inputs are "clean", "ref"' },
+  ]);
+});
+
 test("a vitest failure gives a test item by file and full name, and a file that cannot load gives a file item", () => {
   const lines = [
     " ❯ |node| __tests__/zz/zz-red.test.ts (2 tests | 1 failed) 37ms",
