@@ -1,7 +1,7 @@
 name: No new plans
 
-# Fails the caller's CI when a file under docs/plans/ is not on the caller's `.plans-list`, or the list
-# gained a line. All of the logic is no-new-plans/no-new-plans.mjs.
+# Fails the caller's CI when HEAD brings a plan under docs/plans/ that its merge-base lacks. All of
+# the logic is no-new-plans/no-new-plans.mjs.
 
 on:
   workflow_call:
@@ -19,8 +19,8 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           path: repo
-          # The whole history: the check reads the base's list, however far back a pull request's
-          # base or a push's previous tip is.
+          # The whole history: the check reads the merge-base, however far back a pull request's base
+          # or a push's previous tip is.
           fetch-depth: 0
           persist-credentials: false
 
@@ -36,17 +36,16 @@ jobs:
         with:
           node-version-file: checker/.nvmrc
 
-      - name: Judge every plan, and the list against the base
+      - name: Judge HEAD against its merge-base
         working-directory: repo
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # A branch's first push names an all-zero previous tip, and a force push one that is no
-          # longer in history: the run then judges every plan but counts no line as added, which the
-          # branch's pull request judges against its base.
+          # A branch's first push names an all-zero previous tip, a force push one that is no longer in
+          # history, and a manual start none: the run then judges HEAD against its parents.
           if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             node ../checker/no-new-plans/no-new-plans.mjs --base "$BASE"
           else
-            echo "::notice::no base commit to compare the list with; the pull request's run judges its added lines"
+            echo "::notice::no base commit; HEAD is judged against its parents"
             node ../checker/no-new-plans/no-new-plans.mjs
           fi
