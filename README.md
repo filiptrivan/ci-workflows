@@ -8,7 +8,7 @@ Shared CI for our projects:
 - the reusable **Size cap** (`.github/workflows/size-cap.yml`): [Size cap](#size-cap).
 - the reusable **No new plans** (`.github/workflows/no-new-plans.yml`): [No new plans](#no-new-plans).
 - the reusable **ADR numbers** (`.github/workflows/adr-numbers.yml`): [ADR numbers](#adr-numbers).
-- the **No task lists** check (`no-task-lists/no-task-lists.mjs`): [No task lists](#no-task-lists).
+- the reusable **No task lists** (`.github/workflows/no-task-lists.yml`): [No task lists](#no-task-lists).
 - the reusable **Retired patterns** (`.github/workflows/retired-patterns.yml`): [Retired patterns](#retired-patterns).
 - the **Failing items** reader (`failing-items/run.mjs`): a check's command, its red items printed (its header).
 
@@ -365,7 +365,13 @@ node ../ci-workflows/no-task-lists/no-task-lists.mjs --staged  # the files and l
 node ../ci-workflows/no-task-lists/no-task-lists.mjs           # every file name and line HEAD tracks
 ```
 
-It judges the whole tree, so CI's call needs no base.
+It judges the whole tree, so CI's call needs no base. Add the caller, a job in a workflow that runs
+on push and pull request:
+
+```yaml
+  no-task-lists:
+    uses: filiptrivan/ci-workflows/.github/workflows/no-task-lists.yml@main
+```
 
 ---
 
