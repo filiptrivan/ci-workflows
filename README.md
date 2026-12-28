@@ -365,8 +365,8 @@ node ../ci-workflows/no-task-lists/no-task-lists.mjs --staged  # the files and l
 node ../ci-workflows/no-task-lists/no-task-lists.mjs           # every file name and line HEAD tracks
 ```
 
-It judges the whole tree, so CI's call needs no base. Add the caller, a job in a workflow that runs
-on push and pull request:
+It judges the whole tree, so CI's call needs no base. Add the caller, a job
+in a workflow that starts by hand, or on a pull request that no earlier check judges:
 
 ```yaml
   no-task-lists:

@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
-index 31a5865..3fc3a60 100644
+index 31a5865..0f15d04 100644
 --- a/.github/workflows/test.yml
 +++ b/.github/workflows/test.yml
 @@ -2,9 +2,10 @@ name: Test
@@ -9,9 +9,9 @@ index 31a5865..3fc3a60 100644
 -# The Size cap's tests too, and one exception: the Size cap runs here as well (`size-cap`, below),
 -# since agents commit to this repo as to its callers. And the tests of what the checks judge in a
 -# merge commit (own-changes/), and of the Consumer types module (consumer-types/).
-+# The Size cap's tests too, and two exceptions: the Size cap and No task lists run here as well
-+# (`size-cap` and `no-task-lists`, below), since agents commit to this repo as to its callers. And
-+# the tests of what the checks judge in a merge commit (own-changes/), and of the Consumer types
++# The Size cap's tests too. Two checks also run on this repo: the Size cap (`size-cap`, below) and
++# No task lists (`no-task-lists`, below). Agents commit to this repo as to its callers.
++# And the tests of what the checks judge in a merge commit (own-changes/), and of the Consumer types
 +# module (consumer-types/).
  
  on:
